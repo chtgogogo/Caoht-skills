@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """reanchor —— 开窗重锚＋断点状态摘要（EverSpec v2 施工期 · K08：MUST-11 上下文还原＋MUST-10 断点可续＋过滤读法）。
 
-零依赖（Python 3 标准库）。四个命令，全部**只读**（目标项目零写入，读数落本件 evidence/runs.log）：
+零依赖（Python 3 标准库）。四个命令，全部**只读**（目标项目零写入，读数落证据家 runs.log——skill 库根旁 __ever-spec-evidence/，K36 外移）：
 
   open  --root <项目根> [--readset open|promise|history] [--chain <链文件>] [--expect-tip <哈希>] [--json]
         开窗第一件事：①本步必读清单（按读取集过滤）②断点状态摘要（主规格四态计数／变更包
@@ -202,7 +202,7 @@ def chain_summary(path):
 
 def runs_log_last():
     p = Path(os.environ.get("EVSPEC_RUNS_LOG") or
-             (Path(__file__).resolve().parent.parent / "evidence" / "runs.log"))
+             (Path(__file__).resolve().parent.parent.parent / "__ever-spec-evidence" / "runs.log"))
     try:
         lines = [l for l in p.read_text(encoding="utf-8").splitlines() if l.strip()]
     except OSError:
@@ -241,7 +241,7 @@ def _append_runs_log(action, where, red=None, warn=None, detail=""):
         return
     try:
         log = Path(os.environ.get("EVSPEC_RUNS_LOG") or
-                   (Path(__file__).resolve().parent.parent / "evidence" / "runs.log"))
+                   (Path(__file__).resolve().parent.parent.parent / "__ever-spec-evidence" / "runs.log"))
         log.parent.mkdir(parents=True, exist_ok=True)
         parts = [datetime.now().strftime("%Y-%m-%dT%H:%M:%S"), "reanchor", action, where]
         if red is not None:

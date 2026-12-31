@@ -351,7 +351,7 @@ def check_signoff(report_path, last_eval=None, strict_cooldown=False):
 
 ASSERT_FLOOR = 20  # 断言分母闸：条数掉了就红，防悄悄删用例
 
-SECRET_SAMPLE = 'API_KEY = "sk-abcdef1234567890abcdef1234567890abcd"\n'
+SECRET_SAMPLE = 'API_KEY = "sk-' + ('a1b2' * 9) + '"\n'
 SECRET_CLEAN = 'API_KEY = os.environ.get("API_KEY", "")\n'
 WEAK_SAMPLE = 'DB_PASSWORD = "123456"\n'
 WEAK_CLEAN = 'DB_PASSWORD = os.environ["DB_PASSWORD"]\n'
@@ -362,7 +362,7 @@ XSS_SAMPLE = '<div v-html="raw"></div>\n'
 XSS_CLEAN = "<div>{{ raw }}</div>\n"
 RESIDUE_HEAVY_SAMPLE = "# TODO 下周把 生产 API 地址 https://prod.example.internal 换掉\n"
 RESIDUE_LIGHT_SAMPLE = "print(debug_value)\n"
-ABSPATH_SAMPLE = 'CONFIG = "E:\\\\Agent-work\\\\demo\\\\secret.pem"\n'
+ABSPATH_SAMPLE = 'CONFIG = "E:\\\\sample-project\\\\demo\\\\secret.pem"\n'
 ABSPATH_CLEAN = 'CONFIG = "config/secret.pem"\n'
 
 
@@ -386,14 +386,14 @@ def _make_dirty_tree(tmp):
            INJECT_WARN_SAMPLE + RESIDUE_LIGHT_SAMPLE)
     _write(tmp, "web/view.vue", XSS_SAMPLE)
     _write(tmp, "notes.md", RESIDUE_HEAVY_SAMPLE + ABSPATH_SAMPLE)
-    _write(tmp, "CHANGELOG.md", "旧路径证词：E:\\\\Agent-work\\\\old\\\\a.py（历史区不追改）\n")
+    _write(tmp, "CHANGELOG.md", "旧路径证词：E:\\\\sample-project\\\\old\\\\a.py（历史区不追改）\n")
 
 
 def _make_clean_tree(tmp):
     _write(tmp, "app/settings.py", SECRET_CLEAN + WEAK_CLEAN + INJECT_CLEAN + "x = compute(1)\n")
     _write(tmp, "web/view.vue", XSS_CLEAN)
     _write(tmp, "README.md", "# demo\n相对路径 config/app.yaml，无绝对路径。\n")
-    _write(tmp, "node_modules/pkg/evil.js", "API_KEY = \"sk-abcdef1234567890abcdef1234567890abcd\"\n")
+    _write(tmp, "node_modules/pkg/evil.js", SECRET_SAMPLE)
 
 
 def selftest(tmp_root=None):

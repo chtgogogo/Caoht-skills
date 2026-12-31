@@ -61,7 +61,7 @@ except Exception as _e:
           "不要拿本工具的零输出判「查过了没问题」。" % (_e,), file=sys.stderr)
     sys.exit(3)
 
-try:  # GBK 控制台防护（同型坑第 2 次，Codex/DSH 实测 2026-09-27）
+try:  # GBK 控制台防护（同型坑第 2 次，多宿主实测 2026-09-27）
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 except Exception:
@@ -69,7 +69,7 @@ except Exception:
 
 LIMITS = {"MEMORY.md": 200, "CORE.md": 150, "index.md": 80}   # 索引文件行数硬上限
 SINGLE_FILE_LIMIT = 120                                        # 单条记忆正文行数上限
-SUBLIMATE_MIN = 7      # 同 RT 号攒够 7 条才升华（v3.5-sc1.5，天 2026-10-03 拍板 3→7，勿回退成 3）
+SUBLIMATE_MIN = 7      # 同 RT 号 7 个独立有效证据事件仅产生候选（v3.5-sc1.5，天 2026-10-03 拍板 3→7，勿回退成 3）
 TTL_DAYS = {"pinned": None, "slow": 30, "normal": 14, "fast": 7}
 TYPE_TTL = {"profile": "pinned", "decision": "pinned", "work": "fast",
             "detail": "normal", "pitfall": "slow", "rejected": "slow"}
@@ -116,7 +116,7 @@ def walk_md(store, include_archived=False):
 
 # ---------- 索引行 → 正文核对 ----------
 
-def enrich(rows, cache, budget):
+def enrich(rows, cache, budget, store=None):
     """补齐正文侧字段：RT 号、frontmatter 状态/有效期、score/strength/ttl/created、正文路径。
 
     只读 frontmatter 区（≤1600B，与召回同一限额）；bodies_used 受 budget 约束，
@@ -132,17 +132,19 @@ def enrich(rows, cache, budget):
             m = RT_RE.search(" ".join([r["triggers"], r["conclusion"], r["extra"]]))
             if m:
                 r["rt"] = m.group(0)
-        if body and os.path.isfile(body):
+        if store and body and not R.contained(body, store):
+            r["fm_note"] = "outside_store"
+        elif body and os.path.isfile(body):
             if budget is None or bodies_used < budget:
                 n, fields, closed, text = R.read_body_frontmatter(body, cache)
                 bodies_used += 1
-                if fields:
+                if fields and closed and not fields.get("_invalid"):
                     fm = dict(fields)
-                    for key in EXTRA_FM:
-                        mm = re.search(r"^%s\s*:\s*(.*)$" % key, text, re.M)
-                        if mm:
-                            fm[key] = mm.group(1).strip()
                     r["fm"] = fm
+                    try:
+                        R.validate_metadata(fm)
+                    except ValueError as e:
+                        r["fm_note"] = "invalid metadata: " + str(e)
                 if not closed:
                     r["fm_note"] = "frontmatter 超 %dB 未读全" % R.FM_READ_LIMIT
                 elif not fields:
@@ -180,7 +182,7 @@ def split_rt(sig):
 def check_rows(store, idx_files, rows, older_than, cache, body_budget):
     """返回 (报告段落 list[(标题, 行列表, 提示)], 统计 dict)。"""
     today = datetime.now(timezone.utc).date()
-    bodies_used = enrich(rows, cache, body_budget)
+    bodies_used = enrich(rows, cache, body_budget, store)
 
     dead, dup_rows, over_limit, cold = [], [], [], []
     drift, status_gap, unreadable = [], [], []
@@ -225,6 +227,8 @@ def check_rows(store, idx_files, rows, older_than, cache, body_budget):
                     cold.append("%s %s（%d 天）%s" % (rel, r["date"], (today - d).days,
                                                       r["id"] or r["conclusion"][:24]))
             # 分数漂移：索引「分」vs 正文 score
+            if r.get("fm_note"):
+                unreadable.append("%s: %s" % (r["id"], r["fm_note"]))
             bs = r["fm"].get("score")
             if r["score"] is not None and bs:
                 m = re.search(r"-?\d+(\.\d+)?", bs)
@@ -266,6 +270,20 @@ def aggregate_rt(rows):
     """按 RT 号分组。返回 (达标组, 未达标组, RT-new 待沉淀组, 无 RT 号行)。"""
     groups, no_rt = {}, []
     for r in rows:
+        fm = r.get("fm", {})
+        if r.get("fm_note") or R.norm_status(fm.get("status"))[0] not in {"active", "promoted"}:
+            continue
+        if not fm.get("evidence_event") or not fm.get("source"):
+            continue
+        vu = R.parse_iso(fm.get("valid_until"))
+        if vu and vu < R.date.today():
+            continue
+        try:
+            v, _ = R.effective_score(fm)
+        except ValueError:
+            continue
+        if v is None or v <= 0:
+            continue
         tag = r["rt_tag"]
         if not tag:
             no_rt.append(r)
@@ -273,6 +291,8 @@ def aggregate_rt(rows):
         groups.setdefault(tag, []).append(r)
     ready, below, newish = [], [], []
     for tag, members in sorted(groups.items()):
+        # A duplicated file or repeated recall of one event is still one observation.
+        members = list({m["fm"]["evidence_event"]: m for m in members}.values())
         rec = {"tag": tag, "members": members,
                "phrase": next((m["rt_phrase"] for m in members if m["rt_phrase"]), ""),
                "dates": sorted([m["date"] or (m["fm"].get("created") or "") for m in members
@@ -292,101 +312,48 @@ def aggregate_rt(rows):
 # ---------- 衰减结算（SKILL.md §3 惰性衰减，读时结算） ----------
 
 def settle(rows, today):
-    """算「该扣多少」。分母必须自洽：应扣>0 ＋ V≤0 ＋ 未到期 ＋ pinned ＋ 无分 ＋ 无日期 ＝ 索引行数。"""
-    decay, forgot, skipped = [], [], {"无分可算": 0, "无日期": 0, "pinned": 0, "未读正文": 0, "未到期": 0}
-    skipped["未读正文"] = sum(1 for r in rows if r.get("fm_note") == UNREAD_NOTE)
-    for r in rows:
-        if r.get("fm_note") == UNREAD_NOTE:      # 没读正文就没法算，单列一档，不混进「无分/无日期」
-            continue
-        fm = r["fm"]
-        v, v_src = r["score"], "索引「分」列"
-        m = re.search(r"-?\d+(\.\d+)?", fm.get("score") or "")
-        if m:
-            v, v_src = float(m.group(0)), "正文 score"
-        if v is None:
-            skipped["无分可算"] += 1
-            continue
-        base = R.parse_iso(r["date"] or fm.get("last_hit") or fm.get("created"))
-        for cand in (fm.get("last_hit"), fm.get("created")):
-            d2 = R.parse_iso(cand)
-            if d2 and (base is None or d2 > base):
-                base = d2
-        if base is None:
-            skipped["无日期"] += 1
-            continue
-        ttl = (fm.get("ttl") or "").strip().lower()
-        if ttl not in TTL_DAYS:
-            ttl = TYPE_TTL.get((r["fm"].get("type") or r["type"] or "").strip().lower(), "normal")
-        if TTL_DAYS[ttl] is None:
-            skipped["pinned"] += 1
+    """Same read-only decay as recall; no hit is invented by maintenance."""
+    decay, forgot = [], []
+    skipped = {"无分可算": 0, "无日期": 0, "pinned": 0, "未读正文": 0, "未到期": 0}
+    for row in rows:
+        if row.get("fm_note") or not row.get("fm"):
+            skipped["未读正文"] += 1
             continue
         try:
-            strength = max(0.0, min(10.0, float(re.search(r"-?\d+", fm.get("strength") or "0").group(0))))
-        except (AttributeError, ValueError):
-            strength = 0.0
-        period = TTL_DAYS[ttl] * (1 + strength / 10.0)      # 被反复想起的记忆衰减变慢
-        days = (today - base).days
-        cycles = int(days // period)
-        deduct = cycles * (1 + int(v // 25))
-        if deduct <= 0:
-            skipped["未到期"] += 1
+            v, meta = R.effective_score(row["fm"], today)
+        except ValueError:
+            skipped["未读正文"] += 1
             continue
-        v_new = v - deduct
-        line = "%s V=%g（%s）· ttl=%s(%d天)×(1+strength %g/10)=%d天 · 距 %s 已 %d 天 = %d 周期 ⇒ 应扣 %d → V=%g" % (
-            r["id"] or r["path"], v, v_src or "?", ttl, TTL_DAYS[ttl], strength, round(period),
-            base.isoformat(), days, cycles, deduct, v_new)
-        (forgot if v_new <= 0 else decay).append((v_new, line))
-    decay.sort(key=lambda x: x[0])
-    forgot.sort(key=lambda x: x[0])
-    return [x[1] for x in decay], [x[1] for x in forgot], skipped
+        if v is None:
+            skipped["无分可算"] += 1
+        elif v <= 0:
+            forgot.append("%s effective V=0; archive candidate only" % row["id"])
+        elif meta["reason"] == "pinned":
+            skipped["pinned"] += 1
+        elif meta["reason"] == "date_missing":
+            skipped["无日期"] += 1
+        elif not meta["deduct"]:
+            skipped["未到期"] += 1
+        else:
+            decay.append("%s V=%g - %g -> %g; anchor=%s; cycles=%d" %
+                         (row["id"], meta["base"], meta["deduct"], v, meta["anchor"], meta["cycles"]))
+    return decay, forgot, skipped
 
 
 # ---------- 并发锁 ----------
 
 def acquire_lock(store):
-    """O_CREAT|O_EXCL 独占创建锁文件。返回 (锁路径|None, 说明)。"""
+    """Never steal by age: a long-running writer may still be alive."""
     path = os.path.join(store, ".organize.lock")
-    holder = "%s@%s pid=%d started=%s" % (os.path.basename(store), socket.gethostname(),
-                                          os.getpid(), datetime.now().isoformat(timespec="seconds"))
-    waited, backoff, grabbed = 0.0, 0.2, []
-    while True:
-        try:
-            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            os.write(fd, (holder + "\n").encode("utf-8", errors="replace"))
-            os.close(fd)
-            note = "已独占" if not grabbed else "已抢下残留锁（上一个：%s）" % grabbed[-1]
-            return path, (("等待 %.1fs 后抢到锁；" % waited) if waited else "") + note
-        except FileExistsError:
-            age = None
-            try:
-                age = time.time() - os.path.getmtime(path)
-            except OSError:
-                pass
-            if age is not None and age > LOCK_STALE_SEC:
-                who = ""
-                try:
-                    who = open(path, encoding="utf-8", errors="replace").read().strip()
-                except OSError:
-                    pass
-                try:
-                    os.remove(path)
-                except OSError:
-                    return None, "残留锁 %s（%.0fs）删不掉（权限？）" % (path, age)
-                grabbed.append("%.0fs 前的 %s" % (age, who or "未知"))
-                continue
-            if waited >= 5.0:
-                who = ""
-                try:
-                    who = open(path, encoding="utf-8", errors="replace").read().strip()
-                except OSError:
-                    pass
-                return None, ("锁被占用（%.0fs 前由 %s 建；本进程已等 5s 未撤，残留锁判定阈值 %ds）%s"
-                              % (age if age is not None else -1, who or "未知", LOCK_STALE_SEC, path))
-            time.sleep(backoff)
-            waited += backoff
-            backoff = min(backoff * 2, 1.5)
-        except OSError as e:
-            return None, "无法创建锁文件：%s（%s）" % (path, e.strerror or e)
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            out.write("pid=%d started=%s\n" % (os.getpid(), datetime.now().isoformat()))
+        return path, "已独占"
+    except FileExistsError:
+        return None, "锁被占用；先核持锁进程，不按年龄抢锁：" + path
+    except OSError as e:
+        return None, str(e)
 
 
 def release_lock(path):
@@ -406,7 +373,7 @@ def touch_lock(path):
             pass
 
 
-def write_index(path, keep_lines, eol):
+def write_index(path, keep_lines, eol, store=None):
     """原子换：临时文件写完再 os.replace，中途崩溃不会留下半截索引。
 
     newline="" 是硬要求：这里已经用 eol 手工拼了行尾，若按 newline="\\r\\n" 打开，
@@ -414,6 +381,8 @@ def write_index(path, keep_lines, eol):
     写后验收必然判「读回 N 行 ≠ 期望 M 行」并从 .bak 回滚 ⇒ CRLF 库上 --apply 永久失效
     （2026-10-11 变异探针 M1 的基线跑红的就是这条）。
     """
+    if store is None or not R.contained(path, store):
+        raise OSError("write target outside store")
     tmp = "%s.organize-tmp-%d" % (path, os.getpid())
     with open(tmp, "w", encoding="utf-8", newline="") as f:
         f.write(eol.join(keep_lines) + eol)
@@ -460,6 +429,9 @@ def main():
     if rc:
         return rc
 
+    if not os.path.exists(root):
+        print("[organize] state=index_error: explicit root missing")
+        return 3
     store, index_path, single = R.resolve_index(root)
     if not index_path:
         print("[organize] state=index_error｜未找到索引（试过 %s，从 %s 向上回溯 store 根都失败）"
@@ -469,12 +441,15 @@ def main():
     if not single:
         files += [p for p in R.sub_index_files(store) if p != index_path]
 
+    if any(not R.contained(idx, store) for idx in files):
+        print("[organize] state=incomplete: index outside store; no files changed")
+        return 3
     lock_path, lock_msg = (None, "dry-run 不取锁")
     if apply_changes:
         lock_path, lock_msg = acquire_lock(store)
         if not lock_path:
             print("[organize] state=locked｜%s ⇒ 本次**一个字节都没改**。"
-                  "等另一个窗结束后重跑，或确认它是残留锁（>%ds）再手工删掉锁文件。"
+                  "等另一个窗结束后重跑；必须确认持锁进程已停止后才清理（年龄%s秒不构成失效证据）。"
                   % (lock_msg, LOCK_STALE_SEC), file=sys.stderr)
             print("[organize] state=locked｜%s" % lock_msg)
             return 5
@@ -487,6 +462,9 @@ def main():
                 blind.append("%s：%s" % (os.path.relpath(idx, store), warn))
                 continue
             got = R.parse_index(text, idx, store)
+            if any(not R.contained(os.path.join(r["base"], r["path"]), store) for r in got):
+                print("[organize] state=incomplete: body outside store; no files changed")
+                return 3
             rows += got
             if os.path.basename(idx) == "index.md" and not got:
                 lib = os.path.dirname(idx)
@@ -498,6 +476,9 @@ def main():
                     blind_dirs.add(os.path.normcase(lib))
         n_bodies = len(walk_md(store))
         touch_lock(lock_path)
+        if not rows and not n_bodies and not blind:
+            print("[organize] state=clean_empty｜空库，无待整理项")
+            return 0
         if not rows:
             print("[organize] state=index_error｜索引解析出 0 行%s｜store=%s"
                   % ("，而库内有 %d 份正文 ⇒ 行格式本工具不认（不是「没有记忆」）" % n_bodies
@@ -505,7 +486,15 @@ def main():
             print("[organize] state=index_error｜索引解析出 0 行，本报告不可采信")
             return 3
 
+        if apply_changes and blind:
+            print("[organize] state=incomplete: unreadable index; no apply")
+            return 3
         stats = check_rows(store, files, rows, older_than, cache, R.MAX_BODY_SCAN)
+        if any(r.get("fm_note") for r in rows):
+            blind.extend("%s: %s" % (r["id"], r["fm_note"]) for r in rows if r.get("fm_note"))
+        if blind or stats["unreadable"]:
+            print("[organize] state=incomplete; no apply: " + "; ".join(blind + stats["unreadable"]))
+            return 3
         orphan = find_orphans(store, stats["indexed"], blind_dirs)
         ready, below, newish, no_rt = aggregate_rt(rows)
         decay, forgot, skipped = settle(rows, stats["today"])
@@ -553,7 +542,7 @@ def main():
             if g["dates"]:
                 print("       日期跨度：%s ~ %s" % (g["dates"][0], g["dates"][-1]))
             print("       §6 产物：一句话规则 + 关键约束 + 反例 + 来源指针；"
-                  "CORE 铁律行草稿：R-<取号>｜%s（同根因第 %d 次复现）｜来源 %s"
+                  "未授权规则候选：%s（%d 个独立证据事件）｜来源 %s；须补 owner/scope/触发/反例/用户授权/复核撤销，禁止自动写 CORE"
                   % (g["phrase"] or g["tag"], len(g["members"]), ids))
         for g in below:
             print("   · %s%s —— %d 条（未达阈值，还差 %d 条）成员 %s"
@@ -642,7 +631,7 @@ def main():
                 continue
             keep = [ln for i, ln in enumerate(lines, 1) if i not in drop]
             try:
-                write_index(idx, keep, eol)
+                write_index(idx, keep, eol, store)
             except OSError as e:
                 failed.append("%s：写入失败（%s）" % (rel, e.strerror or e))
                 continue
@@ -673,7 +662,7 @@ def main():
         for s in skipped_files + unlabeled:
             print("  ⚠️  " + s)
         print("\nAPPLY 完成：改动 %d 行。文件未删；冷记忆/V≤0 请人工确认后移入 archive/。"
-              "升华候选 %d 组需按 §6 写进 CORE。" % (changed, len(ready)))
+              "规则候选 %d 组待人工审查与用户授权；不自动进入执行层。" % (changed, len(ready)))
         return 3 if blind else (1 if (total or n_hard or skipped_files or unlabeled) else 0)
     finally:
         if lock_path:

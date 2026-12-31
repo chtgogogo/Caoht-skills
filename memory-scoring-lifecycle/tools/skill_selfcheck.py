@@ -7,7 +7,7 @@ r"""skill_selfcheck — 记忆纪律 skill 的自检器（零第三方依赖）�
 
 用法：
   py tools/skill_selfcheck.py
-  py tools/skill_selfcheck.py --manifest E:\path\to\resident-manifest.json
+  py tools/skill_selfcheck.py --manifest "<配置目录>/resident-manifest.json"
   py tools/skill_selfcheck.py --json
 
 退出码：0=全绿；1=有红；2=只有黄；3=工具自身异常（报告不可采信）。
@@ -87,7 +87,7 @@ def check_skill(skill_dir, results):
     else:
         add(results, "绿", "REF", f"§ 引用 {len(refs)} 个，全部有对应章节")
 
-    required_tools = ["memory_recall.py", "memory_organize.py", "next_id.py"]
+    required_tools = ["memory_recall.py", "memory_organize.py", "next_id.py", "memory_store.py", "memory_control.py"]
     for name in required_tools:
         p = skill_dir / "tools" / name
         if not p.is_file():
@@ -99,12 +99,21 @@ def check_skill(skill_dir, results):
         except SyntaxError as e:
             add(results, "红", "TOOL", f"tools/{name} 语法错误：{e}")
 
-    for rel in ("references/宿主原生记忆接管审计.md", "references/包结构与防腐.md"):
+    for rel in ("references/宿主原生记忆接管审计.md", "references/包结构与防腐.md",
+                "references/first-run.md", "references/详解手册.md",
+                "references/lifecycle-and-evaluation.md"):
         p = skill_dir / rel
         if p.is_file():
             add(results, "绿", "REFDOC", f"{rel} 存在")
         else:
             add(results, "红", "REFDOC", f"缺 {rel}（SKILL 的结构/冷启动依赖它）")
+
+    for rel in ("evals/test_memory_lifecycle.py", "evals/test_memory_decisions.py",
+                "evals/decision_cases.jsonl", "evals/evals.json"):
+        if (skill_dir / rel).is_file():
+            add(results, "绿", "EVAL", f"{rel} 存在")
+        else:
+            add(results, "红", "EVAL", f"缺 {rel}（SKILL 的 lifecycle/evaluation 流程依赖它）")
 
     local = skill_dir / "personal.local.md"
     if local.is_file():

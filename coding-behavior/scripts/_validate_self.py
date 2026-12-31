@@ -9,6 +9,8 @@ needle：改正文时先跑它看哪条翻红，**逐条申报改钉**，不许�
 用法：
   py _validate_self.py                # 自检本技能目录（脚本所在目录）
   py _validate_self.py --root <目录>  # 自检指定副本（勿用正本做变异实验）
+  --record <路径>                     # 迭代记录文件路径（默认＝库根 修订记录/<skill名>.md；
+                                      # --root 指副本时副本旁没有修订记录，变异实验用本参指回正本记录）
 
 退出码：0=全 PASS；1=有 FAIL；2=用法/缺文件错误。
 
@@ -16,37 +18,75 @@ needle：改正文时先跑它看哪条翻红，**逐条申报改钉**，不许�
   * needle 跟正文形状走，形状变了先「申报」再改钉，编号 KEEP；
   * 禁止把 == 放宽成 in / >= / 存在性检查来消红；
   * 该红的断言必须能用变异翻红（牙口），否则视为恒真断言＝没有。
+
+2026-12-23 改钉申报（v2.8.x 入口路由结构迁移；编号 KEEP，逐字强度不减）：
+  v2.8.0（2026-12-15，GPT-6.3 规则迁移）把 SKILL.md 改为 34 行入口路由卡，
+  执行细则迁 `references/迁移细则.md`（五节 30 行）；旧长篇结构（触发细则节/〇节红线
+  清单/四节共通十条/六八节反例降级表/九节防腐三锚/C·D 流程）随之移除。旧尺对旧形状
+  27 项恒红（修订记录 v2.8.0 验证状态节明示「校验器更新被发布基线阻塞挡住」）。
+  本版改钉按新形状逐条承接，语义点双文件互证，逐字强度不减：
+    C01-C04 → desc 触发域句/兜底句/正文首段句逐字 + 路由表五行逐字；
+    RD01-RD08 → 红线六条语义落点=SKILL「约束」节+细则第三节，双文件双点互证；
+    TD01-TD03 → 细则一/二/四节的任务类型-完成判据-测试边界；
+    CF01/AF10-AF12 → 细则二节判据句逐字（未经测量不宣称收益等）；
+    AF01-AF03/EX01 → SKILL「验收」节+约束节主流程唯一句；
+    S12/S13 → 路由表/判据表数据行数 == 5；
+    RG01-RG03 → 修订记录版本互证，兼容「## vX.Y.Z（日期…）」与「## 日期 · vX.Y.Z · …」
+    两种标题格式，按节内日期取最新与 frontmatter 对表。
 """
 import argparse
 import re
 import sys
 from pathlib import Path
 
-# ---------------------------------------------------------------- 断言定义
-
-CONTRACT_A = "任何涉及代码、编程、技术实现、系统设计的任务都触发：写码、脚本、SQL、配置、改bug、调试、报错排查、修复、审查、重构、优化、架构与接口设计、解释代码、编程题、技术选型。"
-CONTRACT_B = "只要沾代码就触发；拿不准时一律触发。"
-CONTRACT_C = "纯闲聊、纯写作、纯翻译等零代码任务不触发。"
-
-# 红N 断言钉成「红N · 专名」锚（指针句里的「红N→节」不会命中——防止红线整行被删后指针句冒充成立）
-RED_LINES = [
-    "红1 · 零写入",
-    "红2 · 退路在场",
-    "红3 · 缓解不是结案",
-    "红4 · 写入要授权",
-    "红5 · 待测带出口",
-    "红6 · 凭据不落盘",
-]
-COMMON_ITEMS = [f"{i}. **" for i in range(1, 11)]
-
-TABLE_SIX_ROW_EXPECT = 3      # S12：第六节反例表数据行数
-TABLE_EIGHT_ROW_EXPECT = 6    # S13：第八节降级表数据行数
 FM_RE = re.compile(r"\A---[ \t]*\r?\n(.*?)\r?\n---[ \t]*", re.S)
 NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
+# ---- 触发面契约（v2.8.1 入口卡形状） ---------------------------------
+DESC_TRIGGER = "新增或修改代码、SQL、运行配置，调试故障、重构或审查代码时使用"
+DESC_TAIL = "纯概念说明不触发"
+BODY_HEADLINE = "本技能只在代码、SQL 或运行配置需要实际修改、调试、重构或审查时加载。纯概念解释不触发。"
+ROUTE_TASKS = ["判别改动类型与影响范围", "修复故障", "重构或性能优化", "只读代码审查", "记忆或踩坑记录"]
+ROUTE_TARGET = "references/迁移细则.md"
+ROUTE_MEMO_ANCHOR = "共享踩坑日志 pitfall-log"   # v2.8.1 锚点补路由行
 
-def fail_name(idx):
-    return idx
+# ---- 红线语义落点（SKILL 约束节 + 细则第三节，双文件双点） ------------
+RED_SKILL = [
+    "遵循系统、开发者和用户当前指令",
+    "改动限于任务范围",
+    "审查任务保持只读",
+    "处理凭据时不记录凭据值",
+    "删除或改变现有行为前确认当前授权，并保留可行的回退方式",
+]
+RED_RULES = [
+    "审查任务保持只读",
+    "不得把凭据值写入代码、日志或报告",
+    "删除、不可逆修改和对外操作按当前授权执行",
+    "对可能丢失数据或改变既有行为的改动，保留任务范围内可行的恢复方式",
+]
+
+# ---- 细则契约（references/迁移细则.md） ------------------------------
+RULE_TASKS = ["故障排查", "功能实现", "重构", "性能或成本优化", "只读审查"]
+RULE_TYPE_LINE = "先区分实现、故障排查、重构、优化和只读审查"
+# v2.9.0 TD03 改钉。目标与授权同时满足，入口 AF04 也需出现同一完整语句。
+RULE_TEST_LINE = "按当前授权和交付目标选择最小有效检查，遵守明确的禁测、只读和成本限制"
+RULE_SCOPE_LINE = "结果只覆盖实际运行的范围"
+RULE_UNMEASURED = "未经测量不宣称收益"
+RULE_REVIEW_ANCHOR = "不修改被审查对象，问题带可定位依据"
+
+# ---- 验收与约束（SKILL.md） ------------------------------------------
+ACCEPT_LINE = "按用户当前要求和项目现有验收约定完成工作"
+ACCEPT_UNTESTED = "未运行时如实说明"
+ONE_FLOW_LINE = "一次任务选择最贴合的一种主流程"
+LOCAL_READ_LINE = "本机路径、命令及其他参数只在任务确实需要时读取 personal.local.md"
+
+TABLE_ROUTE_ROWS = 5      # S12：SKILL 路由表数据行
+TABLE_RULE_ROWS = 5       # S13：细则第二节判据表数据行
+LINE_BUDGET = 500         # LC01/LC02：两文件行数帽
+
+# 修订记录两种标题格式：## vX.Y.Z（…） / ## YYYY-MM-DD · vX.Y.Z · …
+VER_HEAD_A = re.compile(r"^## (v[\w.]+)", re.M)
+VER_HEAD_B = re.compile(r"^## (\d{4}-\d{2}-\d{2}) · (v[\w.]+)", re.M)
 
 
 def section(text, title_pattern):
@@ -60,7 +100,28 @@ def section(text, title_pattern):
     return text[start:end]
 
 
-def check(root: Path):
+def latest_record_version(log_raw):
+    """从修订记录提取最新版本节（两种标题格式，按节内日期；无日期节视作最旧）。"""
+    best = (None, "")
+    for m in VER_HEAD_B.finditer(log_raw):
+        date, ver = m.group(1), m.group(2)
+        if best[0] is None or date >= best[0]:
+            best = (date, ver)
+    for m in VER_HEAD_A.finditer(log_raw):
+        ver = m.group(1)
+        seg = log_raw[m.start():m.start() + 200]
+        dm = re.search(r"(\d{4}-\d{2}-\d{2})", seg)
+        date = dm.group(1) if dm else ""
+        if best[0] is None or date >= best[0]:
+            best = (date, ver)
+    return best[1]
+
+
+def table_rows(sec_text):
+    return len([l for l in sec_text.splitlines() if l.startswith("|")]) - 2
+
+
+def check(root: Path, record_path: Path):
     """返回 [(标识, PASS/FAIL, 说明)，有失败则非空其中含 FAIL]。"""
     out = []
 
@@ -68,15 +129,19 @@ def check(root: Path):
         out.append((idx, bool(ok), detail))
 
     skill_path = root / "SKILL.md"
-    changelog_path = root / "CHANGELOG.md"
+    rules_path = root / "references" / "迁移细则.md"
     if not skill_path.is_file():
         add("E01", False, f"拿不到 SKILL.md：{skill_path}")
         return out
-    if not changelog_path.is_file():
-        add("E02", False, f"拿不到 CHANGELOG.md：{changelog_path}")
+    if not rules_path.is_file():
+        add("E03", False, f"拿不到分片细则：{rules_path}")
+        return out
+    if not record_path.is_file():
+        add("E02", False, f"拿不到修订记录：{record_path}")
         return out
     raw = skill_path.read_text(encoding="utf-8-sig")
-    log_raw = changelog_path.read_text(encoding="utf-8-sig")
+    rules = rules_path.read_text(encoding="utf-8-sig")
+    log_raw = record_path.read_text(encoding="utf-8-sig")
 
     # ---- frontmatter ---------------------------------------------------
     fm = FM_RE.search(raw)
@@ -86,101 +151,104 @@ def check(root: Path):
     ok = bool(m) and len(m.group(1)) <= 64 and NAME_RE.match(m.group(1))
     add("Fm02", ok, f"name={m.group(1) if m else '（无）'}")
     m = re.search(r"^description:\s*(.+?)(?=^\w[\w-]*:|\Z)", fm_text, re.M | re.S)
-    desc = m.group(1).strip() if m else ""
+    desc = m.group(1).strip().strip('"') if m else ""
     add("Fm03", 1 <= len(desc) <= 1024, f"description 长度={len(desc)}")
-    m = re.search(r"^metadata:", fm_text, re.M)
-    add("Fm04", bool(m), "metadata 块存在")
+    add("Fm04", bool(re.search(r"^metadata:", fm_text, re.M)), "metadata 块存在")
     m = re.search(r"^\s*version:\s*(v[\w.]+)", fm_text, re.M)
     version = m.group(1).strip() if m else ""
     add("Fm05", bool(re.match(r"^v\d+(\.\d+)+$", version)), f"version={version or '（无）'}")
 
-    # ---- 触发面契约（AGENTS.md 全队口径，逐字）--------------------------
-    add("C01", CONTRACT_A in desc, "契约句A逐字在场")
-    add("C02", CONTRACT_B in desc, "契约句B逐字在场")
-    add("C03", CONTRACT_C in desc, "契约句C逐字在场")
-    add("C04", "code review" in desc and "bug fix" in desc, "英文触发关键词在场")
+    # ---- 触发面契约（C01-C04：desc 双句 + 正文首段句 + 路由表五行） ------
+    add("C01", DESC_TRIGGER in desc, "desc 触发域句逐字在场")
+    add("C02", DESC_TAIL in desc, "desc 纯概念兜底句逐字在场")
+    add("C03", BODY_HEADLINE in raw, "正文首段加载边界句逐字在场")
+    route_sec = section(raw, r"^## 按需路由")
+    ok = bool(route_sec) and all(t in route_sec for t in ROUTE_TASKS) \
+        and route_sec.count(ROUTE_TARGET) >= 5 and ROUTE_MEMO_ANCHOR in route_sec
+    add("C04", ok, "路由表五行任务齐+统一指细则+pitfall-log 锚在场")
 
-    # ---- 正文结构 ------------------------------------------------------
-    add("RD01", re.search(r"^## 〇、红线清单", raw, re.M) is not None, "〇节红线清单标题在场")
-    red = section(raw, r"^## 〇、红线清单")
-    if red:
-        for i, tag in enumerate(RED_LINES, 1):
-            add(f"RD{i + 1:02d}", tag in red, f"{tag} 在场")
+    # ---- 红线契约（RD01-RD08：SKILL 约束节 + 细则第三节双点互证） --------
+    constraint_sec = section(raw, r"^## 约束")
+    add("RD01", bool(constraint_sec), "约束节在场")
+    rules_sec = section(rules, r"^## 三、安全与写入边界")
+    add("RD02", "审查任务保持只读" in (constraint_sec or "") and "审查任务保持只读" in (rules_sec or ""),
+        "审查只读双文件互证")
+    add("RD03", "处理凭据时不记录凭据值" in (constraint_sec or "")
+        and "不得把凭据值写入代码、日志或报告" in (rules_sec or ""),
+        "凭据不落盘双文件互证")
+    add("RD04", "确认当前授权" in (constraint_sec or "") and "按当前授权执行" in (rules_sec or ""),
+        "写入要授权双文件互证")
+    add("RD05", "保留可行的回退方式" in (constraint_sec or "")
+        and "保留任务范围内可行的恢复方式" in (rules_sec or ""),
+        "退路在场双文件互证")
+    add("RD06", "改动限于任务范围" in (constraint_sec or ""), "改动限于任务范围逐字在场")
+    add("RD07", "遵循系统、开发者和用户当前指令" in (constraint_sec or ""), "指令层级句逐字在场")
+    add("RD08", raw.count("🔴") == 0 and rules.count("🔴") == 0,
+        f"两文件 🔴 计数=0（强调靠措辞不靠符号；实读 {raw.count('🔴')}+{rules.count('🔴')}）")
+
+    # ---- 细则契约（TD01-TD03：任务类型/判据表/测试边界） -----------------
+    t1 = section(rules, r"^## 一、任务类型与范围")
+    add("TD01", bool(t1) and RULE_TYPE_LINE in t1, "细则一节类型区分句逐字在场")
+    t2 = section(rules, r"^## 二、按任务确定完成标准")
+    ok = bool(t2) and all(t in t2 for t in RULE_TASKS) and RULE_REVIEW_ANCHOR in t2 \
+        and RULE_UNMEASURED in t2
+    add("TD02", ok, "细则二节判据表五类型齐+审查/测量判据句在场")
+    t4 = section(rules, r"^## 四、测试和验证")
+    add("TD03", bool(t4) and RULE_TEST_LINE in t4, "细则四节测试边界句逐字在场")
+
+    # ---- 流程与验收锚（CF01/AF 组/EX01） --------------------------------
+    add("CF01", RULE_SCOPE_LINE in (t4 or ""), "验证范围句逐字在场（结果只覆盖实际运行的范围）")
+    add("AF10", bool(t2) and all(x in t2 for x in ("原因", "影响", "边界", "证据", "收益")),
+        "判据表五列语义要素（原因/影响/边界/证据/收益）在场")
+    add("AF11", bool(route_sec) and "只读代码审查" in route_sec, "路由表含只读审查行")
+    add("AF12", bool(route_sec) and "查第三节" in route_sec, "审查行接到细则第三节")
+    accept_sec = section(raw, r"^## 验收")
+    add("AF04", RULE_TEST_LINE in (accept_sec or ""), "验收节授权与禁测限制在场")
+    add("TD04", RULE_SCOPE_LINE in (t4 or ""), "结果范围限制在场")
+    add("AF01", bool(accept_sec), "验收节在场")
+    add("AF02", ACCEPT_LINE in (accept_sec or ""), "验收判据句逐字在场")
+    add("AF03", ACCEPT_UNTESTED in (accept_sec or ""), "未运行如实说明句逐字在场")
+    add("EX01", ONE_FLOW_LINE in (constraint_sec or ""), "主流程唯一句逐字在场")
+    add("EX02", LOCAL_READ_LINE in raw, "personal.local.md 按需读取句逐字在场")
+
+    # ---- 形状快照（申报制改钉） ------------------------------------------
+    if route_sec:
+        add("S12", table_rows(route_sec) == TABLE_ROUTE_ROWS,
+            f"路由表数据行={table_rows(route_sec)}")
     else:
-        for i, tag in enumerate(RED_LINES, 1):
-            add(f"RD{i + 1:02d}", False, "红线节缺失")
-    add("RD08", raw.count("🔴") == 1, f"全文 🔴 数={raw.count('🔴')}（应只红线清单头一处）")
-    add("WD01", "共通九条" not in raw and "九条" not in raw.replace("十条", "X"), "旧称呼「共通九条/九条」清除")
-
-    tc = section(raw, r"^## 四、共通十条")
-    if tc:
-        body_items = re.findall(r"^(\d+)\. \*\*", tc, re.M)
-        add("TD01", body_items == [str(i) for i in range(1, 11)], f"共通十条 1–10 齐藏：{body_items}")
-        add("TD02", "随库走" in tc, "第 10 条「随库走」在场")
-        low = tc.lower()
-        add("TD03", "lint" in low and ("类型检查" in tc or "typecheck" in low), "第 5 条 lint/typecheck 兜底在场")
+        add("S12", False, "路由节缺失")
+    if t2:
+        add("S13", table_rows(t2) == TABLE_RULE_ROWS, f"判据表数据行={table_rows(t2)}")
     else:
-        add("TD01", False, "「共通十条」节缺失")
-        add("TD02", False, "缺")
-        add("TD03", False, "缺")
+        add("S13", False, "判据表节缺失")
+    add("LC01", len(raw.splitlines()) <= LINE_BUDGET, f"SKILL.md 行数={len(raw.splitlines())}（≤{LINE_BUDGET}）")
+    add("LC02", len(rules.splitlines()) <= LINE_BUDGET, f"迁移细则行数={len(rules.splitlines())}（≤{LINE_BUDGET}）")
+    add("WD01", "共通九条" not in raw and "宁多触发" not in raw and "勿少触发" not in raw,
+        "旧称呼「共通九条」与旧全局要求「宁多触发勿少触发」清除")
 
-    # ---- 流程与防腐锚 --------------------------------------------------
-    add("CF01", "未量波动带" in raw and "≥3 次" in raw, "C 流 波动带降级句＋两侧≥3 次对跑在场")
-    dsec = section(raw, r"^### D\. 审查流")
-    ok = bool(dsec) and all(k in dsec for k in ("安全与并发", "错误与边界", "复杂度与过度工程", "测试有效性", "兼容与影响面"))
-    add("AF10", ok, "D 审查流标题＋五项 lens 在场")
-    add("AF11", "审查既有代码／改动（要问题清单，不要补丁）" in raw, "第一节表含审查行")
-    add("AF12", "D 审查流" in raw and "轻流程" in raw, "第一节表把审查行接到 D 流")
-
-    af = section(raw, r"^## 九、防腐三锚")
-    ok = bool(af) and all(k in af for k in ("交付信封", "动作点重锚", "退出闸门"))
-    add("AF01", ok, "第九节 防腐三锚：信封/重锚/闸门在场")
-    add("AF02", "档位＝X｜主流程＝Y｜未验证项＝Z" in (af or ""), "交付信封格式串逐字在场")
-    gate_items = [
-        "档位判对了？交付形状与第一节那格一致？",
-        "第二节三问过了？该出的短计划出了？",
-        "红1–红6 一条没碰？",
-        "那句有运行证据？未验证项列了？",
-        "有没有预埋、大扫除、顺手改任务外的东西？",
-    ]
-    add("AF03", all(g in (af or "") for g in gate_items), "退出闸门 5 问逐条在场")
-
-    order = section(raw, r"^## 八、执行顺序与缺件降级")
-    add("EX01", bool(order) and "第九节" in order, "执行顺序链提及第九节重锚")
-
-    # ---- 形状快照（申报制改钉）------------------------------------------
-    six = section(raw, r"^## 六、不应触发本 skill 的反例")
-    if six:
-        rows = [l for l in six.splitlines() if l.startswith("|")]
-        add("S12", len(rows) - 2 == TABLE_SIX_ROW_EXPECT, f"第六节表数据行={len(rows) - 2}")
-    else:
-        add("S12", False, "第六节缺失")
-    eight = section(raw, r"^## 八、执行顺序与缺件降级")
-    if eight:
-        rows = [l for l in eight.splitlines() if l.startswith("|")]
-        add("S13", len(rows) - 2 == TABLE_EIGHT_ROW_EXPECT, f"第八节表数据行={len(rows) - 2}")
-    else:
-        add("S13", False, "第八节缺失")
-    add("LC01", len(raw.splitlines()) <= 500, f"SKILL.md 行数={len(raw.splitlines())}（≤500）")
-
-    # ---- 版本一致性 ----------------------------------------------------
-    heads = re.findall(r"^## (v[\w.]+)", log_raw, re.M)
-    add("RG01", bool(heads), "CHANGELOG 有版本节")
-    if heads:
-        add("RG02", heads[0] == version, f"CHANGELOG 最新节={heads[0]} ↔ frontmatter={version}")
-    add("RG03", f"## {version}" in log_raw, f"CHANGELOG 含 {version} 节")
+    # ---- 版本一致性（RG01-RG03：兼容两种标题格式） ----------------------
+    heads_a = VER_HEAD_A.findall(log_raw)
+    heads_b = VER_HEAD_B.findall(log_raw)
+    add("RG01", bool(heads_a or heads_b), "修订记录有版本节")
+    latest = latest_record_version(log_raw)
+    add("RG02", latest == version, f"修订记录最新节={latest or '（无）'} ↔ frontmatter={version}")
+    add("RG03", version in log_raw, f"修订记录含 {version} 版本串")
     return out
 
 
 def main():
     ap = argparse.ArgumentParser(add_help=True)
     ap.add_argument("--root", default=None)
+    ap.add_argument("--record", default=None)
     args = ap.parse_args()
     root = Path(args.root).resolve() if args.root else Path(__file__).resolve().parent.parent
+    record_path = Path(args.record).resolve() if args.record else root.parent / "修订记录" / f"{root.name}.md"
+    if not args.record and root.name == "coding-behavior" and (root / "CHANGELOG.md").is_file():
+        record_path = root / "CHANGELOG.md"
     if not (root / "SKILL.md").is_file():
         print(f"USAGE-ERR：{root} 下没有 SKILL.md", file=sys.stderr)
         return 2
-    results = check(root)
+    results = check(root, record_path)
     if not results:
         print("NO-CHECKS：断言表为空——尺子坏了", file=sys.stderr)
         return 2

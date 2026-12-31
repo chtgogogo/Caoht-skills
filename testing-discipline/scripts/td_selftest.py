@@ -3,7 +3,7 @@
 为什么随包：check 的判据只要有一条恒真，证据包就会在没人察觉的情况下一路放行。
 这条自检不靠人记得住，靠退出码：任何一条恒真漏抓、或正向对照假红，都退 1。
 
-用法（产物落当前目录 .td_selftest，要放非系统盘就显式 --out）：
+用法（从技能根运行时必须用 --out 指向包外目录）：
     py scripts/td_selftest.py
 逐条原始回显落 <out>/selftest_raw.txt。
 """
@@ -92,7 +92,7 @@ case("s04_占位符残留", "strict", "md", "C2 待填", lambda e: write(e["md"]
 case("s05_路径不在场", "strict", "md", "C1 路径不在场", lambda e: write(e["md"], read(e["md"]).replace(os.path.basename(e["raw"]), "selftest_beforX.txt")))
 case("s06_管道吃码", "strict", "md", "C4 管道吃码", lambda e: write(e["md"], sub(r"(F2\.命令: .*)", r"\g<1> | head -50", read(e["md"]))))
 case("s07_复制改数", "strict", "md", "C6 复制改数", lambda e: (shutil.copy2(e["raw"], e["dup"]), write(e["md"], read(e["md"]) + "\n另见 %s\n" % os.path.basename(e["dup"]))))
-case("s08_凭据入日志", "strict", "raw", "C8 凭据", lambda e: write(e["raw"], read(e["raw"]) + "\nAuthorization: Bearer abcdefghijklmnop1234567890\napi_key: sk-1234567890abcdef\n"))
+case("s08_凭据入日志", "strict", "raw", "C8 凭据", lambda e: write(e["raw"], read(e["raw"]) + "\nAuthorization: Bearer " + ("t" * 26) + "\napi_key: sk-" + ("x" * 16) + "\n"))
 case("s09_提升无口径", "strict", "md", "C9 提升无口径", app("\n把银行家舍入改成四舍五入后，解析准确率从 88% 提升到 95%。\n"))
 case("s10_三态没归位", "strict", "md", "C10 三态未归位", lambda e: write(e["md"], sub(r"(\| 结论三态[^|]*\| )[^|]*( \|)", r"\g<1>这次跑得挺顺的\g<2>", read(e["md"]))))
 case("s11_已证明缺对照", "strict", "md", "C11 已证明缺对照", lambda e: write(e["md"], sub(r"(\| 结论三态[^|]*\| )[^|]*( \|)", r"\g<1>已证明：修好了\g<2>", read(e["md"]))))
@@ -121,7 +121,7 @@ def prove(e):
 case("s16_已证明且两份对照齐_不该红", "strict", "md", None, prove)
 
 # ---------- freeform 组（11 红 + 1 正向） ----------
-case("f01_凭据入正文", "freeform", "free", "C8 凭据", lambda e: write(e["free"], read(e["free"]) + "\n配置里 api_key: sk-1234567890abcdef 已填好\n"))
+case("f01_凭据入正文", "freeform", "free", "C8 凭据", lambda e: write(e["free"], read(e["free"]) + "\n配置里 api_key: sk-" + ("x" * 16) + " 已填好\n"))
 case("f02_路径不在场", "freeform", "free", "C1 路径不在场", lambda e: write(e["free"], read(e["free"]).replace(os.path.basename(e["raw"]), "selftest_beforX.txt")))
 case("f03_无在场产物", "freeform", "free", "C1 无在场产物", lambda e: write(e["free"], sub(r"- 产物：.*\n", "", read(e["free"]))))
 case("f04_提升无口径", "freeform", "free", "C9 提升无口径", lambda e: write(e["free"], read(e["free"]) + "\n改成四舍五入后解析准确率提升到 95%。\n"))
@@ -225,7 +225,7 @@ def main():
     lines.append("回滚验证 strict：改 mtime 退出码=%s，还原后 退出码=%s（应 1 -> 0）\n%s\n" % (c1, c2, o2.strip()))
 
     e = env(d, "r02_回滚密钥行")
-    write(e["free"], read(e["free"]) + "\n配置里 api_key: sk-1234567890abcdef 已填好\n")
+    write(e["free"], read(e["free"]) + "\n配置里 api_key: sk-" + ("x" * 16) + " 已填好\n")
     c3, _o3, _t3 = check(e["free"], "freeform")
     write(e["free"], FREE_TEXT.format(HEAD="0" * 40, PY=sys.executable.replace(os.sep, "/"), RAW=e["raw"].replace(os.sep, "/")))
     c4, o4, _t4 = check(e["free"], "freeform")

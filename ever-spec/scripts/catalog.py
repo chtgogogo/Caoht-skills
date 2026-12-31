@@ -22,7 +22,7 @@ templates/＋examples/），一次扫描产出两份同源派生物：
   派生物自身（catalog.md/json）也不入册。
 - gen 幂等：派生物零时间戳（时间只进 runs.log），同树连跑字节级一致——幂等是
   「手改必被发现」的前提，产物带噪声就藏得住手改。
-- runs.log 接线（MUST-17 同款）：gen/check 跑成一次就向本件 evidence/runs.log 追加一行
+- runs.log 接线（MUST-17 同款）：gen/check 跑成一次就向证据家（skill 库根旁 __ever-spec-evidence/，K36 外移）的 runs.log 追加一行
   读数；退 2 的「没查」不记；写不进（只读盘等）静默跳过，绝不影响主流程退出码；
   环境变量 EVSPEC_RUNS_LOG 改落点（selftest 用它重定向进临时树）。
 
@@ -216,7 +216,7 @@ def _write_exact(fp: Path, text: str):
 def _append_runs_log(action, where, red=None, warn=None, detail=""):
     try:
         log = Path(os.environ.get("EVSPEC_RUNS_LOG") or
-                   (Path(__file__).resolve().parent.parent / "evidence" / "runs.log"))
+                   (Path(__file__).resolve().parent.parent.parent / "__ever-spec-evidence" / "runs.log"))
         log.parent.mkdir(parents=True, exist_ok=True)
         parts = [datetime.now().strftime("%Y-%m-%dT%H:%M:%S"), "catalog", action, where]
         if red is not None:

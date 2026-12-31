@@ -106,8 +106,8 @@ def artifact_problems(entries, art_root: Path):
     return problems
 
 
-# v1.1.0（K02 · MUST-17 运行读数）：append/check 各向本件 evidence/runs.log 追加一行读数——
-# 链文件零触碰（只读承诺不变），读数落本件自己的 evidence/；写不进去静默跳过（尽力而为，
+# v1.1.0（K02 · MUST-17 运行读数）：append/check 各向证据家（skill 库根旁 __ever-spec-evidence/，K36 外移）的 runs.log 追加一行读数——
+# 链文件零触碰（只读承诺不变），读数落证据家目录；写不进去静默跳过（尽力而为，
 # 绝不影响退出码）。拒笔/用法错（退 1/2）不记读数——没落成的账不算跑过。行格式单源＝细则 §6.7。
 RUNSLOG_ON = True   # 🔴 单占一行：变异探针臂（S18）按行首锚点整行替换，拆行=探针失锚。
 
@@ -115,7 +115,7 @@ RUNSLOG_ON = True   # 🔴 单占一行：变异探针臂（S18）按行首锚�
 def _append_runs_log(tool, action, where, red=None, warn=None, detail=""):
     try:
         log = Path(os.environ.get("EVSPEC_RUNS_LOG") or
-                   (Path(__file__).resolve().parent.parent / "evidence" / "runs.log"))
+                   (Path(__file__).resolve().parent.parent.parent / "__ever-spec-evidence" / "runs.log"))
         log.parent.mkdir(parents=True, exist_ok=True)
         parts = [datetime.now().strftime("%Y-%m-%dT%H:%M:%S"), tool, action, where]
         if red is not None:

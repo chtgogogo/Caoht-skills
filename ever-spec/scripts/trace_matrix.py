@@ -3,7 +3,7 @@
 """追踪矩阵生成器（trace_matrix）——把「条款↔符号↔测试↔走查↔卡」从人读面变成机读面。
 
     py scripts/trace_matrix.py gen   --root <项目根> [--apply]   # 默认只打印摘要，--apply 才写 trace/matrix.json
-    py scripts/trace_matrix.py check --root <项目根>             # 只读校验：符号死指针 / 矩阵过期 / 测试未登记
+    py scripts/trace_matrix.py check --root <项目根> [--heatmap] # 只读校验：死指针/过期/反标/测试债热区；--heatmap 按模块聚合热区
     py scripts/trace_matrix.py selftest [--tmp-root <目录>]      # 红例自证，只写临时树
 
 产物：`<项目根>/trace/matrix.json`（可机读、可 diff、可被 spec_check C17 复核）。
@@ -12,10 +12,15 @@
   · 测试代码里反向标记 `@pytest.mark.req("R-xx")` / `# req: R-xx` / `// req: R-xx`（「代码即追踪」）
   · 卡片目录（卡号→文件）、PRD 走查清单（条号）
 
-判据三件（check 用，spec_check C17 复用同一语义）：
+判据四件（check 用，spec_check C17 复用同一语义）：
   T01 活性：矩阵里每个 code 符号必须在其文件里真出现；tests 的 `文件::用例名` 必须真存在；卡文件必须真在盘
   T02 时效：specs/PRD/卡库任一文件的 md5 与矩阵指纹不符 ⇒ 矩阵过期（改了规格没重生成＝读的是旧账）
   T03 反标：测试里标了 R 号、但该需求验收行没写这条测试 ⇒ 记警（验收行是权威，测试标记只是并行证据源）
+  T04 测试债热区（v1.2.0 · K32）：有 code 定位的条款，验收行无测试指针 ∧ 无走查锚 ∧ 反扫无反标
+      ⇒ 记警（🔴只警不红——存量项目首跑必然大面积命中，警级不拦人）；--heatmap 按模块聚合输出、行数封顶
+
+  v1.3.0（K40 · 矩阵解析扩容）：解析器扩容，字段不动——LOC_ITEM/CODE_EXT 扩展名表 +groovy/xml，
+  TEST_ITEM 加文件名 Tests 形态分支（Java 系测试不在 tests/ 目录，arm3-run1 半链实锚）。
 
 退出码：0 干净｜1 有红（--strict 时含警）｜2 根目录/用法不对。
 零第三方依赖，只用标准库。
@@ -32,20 +37,35 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 
-VERSION = "1.1.0"
+VERSION = "1.4.0"
 MATRIX_REL = Path("trace") / "matrix.json"
 
 REQ_HEAD = re.compile(r"^#{2,5}\s+(R-[\w.\-]+)\s*(?:[|｜]\s*(.+?))?\s*$")
 META_LINE = re.compile(r"^\s*[-*]?\s*(状态|验收|关联|来源|备注|优先级|负责人|关键定位|修订)\s*[：:]\s*(.*)$")
 # 代码定位：路径（带扩展名）＋ 可选的「的 <片段>」
 # 🔴 交替按先后命中：tsx 必须排在 ts 前、jsx 排在 js 前，否则 BookingForm.tsx 会被截成 .ts
+#    （groovy/xml 与现役各扩展名无前缀冲突，追加在尾部）
+# v1.3.0（K40 矩阵解析扩容）：扩展名表抽成单占行常量——单源维护＋变异探针臂锚点
+#    （S37/S38 按行首锚点整行替换打哑抽取面，拆行=探针失锚）。
+LOC_EXT = "tsx|ts|jsx|js|vue|py|go|rs|java|sql|groovy|xml"   # 🔴 单占一行：S37 变异臂锚点（打哑=换永不匹配形态，code 抽取归零）
 LOC_ITEM = re.compile(
-    r"(?P<path>[\w\-./\\]+\.(?:tsx|ts|jsx|js|vue|py|go|rs|java|sql))"
+    rf"(?P<path>[\w\-./\\]+\.(?:{LOC_EXT}))"
     r"(?:\s*的\s*(?P<tail>[^（(；;，,。\n]*))?"
 )
 # 测试定位：路径里的 test 文件 ＋ 可选的 `::用例名` 或 ` 的 用例名`
+# v1.3.0（K40）：两分支＝①tests?/__tests__ 路径段（原判据，扩展名随 TEST_EXT）②文件名 Tests 形态
+#    （Java 系测试不在 tests/ 目录，如 MigrateInvoiceElectronicCodeTests.groovy，arm3 半链实锚）。
+# 🔴 大小写敏感是防误伤判据的一半：Contest/Latest 类文件名只含小写 test 子串，不得命中（S34 反例钉住）。
+# v1.4.0（K46 F2）：分支①抽单占行常量 TEST_DIR_SEG——允许多级嵌套子目录（tests/pytests/unit/...，
+#    K37 salt 实锚三行，S39 回放）＋左边界 (?<![A-Za-z0-9_]) 防 contest/（含 "test/" 子串）误伤
+#    （S40 反例钉住；my-tests/ src/tests/ 等合法形态不受影响）。
+TEST_EXT = "tsx|ts|jsx|js|mjs|py|groovy|java|xml"   # 🔴 单占一行：S38 变异臂锚点（打哑=换永不匹配形态，tests 抽取归零）
+TEST_DIR_SEG = r"[\w\-./\\]*(?<![A-Za-z0-9_])(?:tests?|__tests__)/[\w\-./\\]+"   # 🔴 单占一行：S41 变异臂锚点（K46 F2 嵌套测试路径分支①；打哑=换永不匹配形态，嵌套 tests 抽取归零）
 TEST_ITEM = re.compile(
-    r"(?P<path>[\w\-./\\]*(?:tests?|__tests__)/[\w\-.]+\.(?:tsx|ts|jsx|js|mjs|py))"
+    rf"(?P<path>"
+    rf"{TEST_DIR_SEG}\.(?:{TEST_EXT})"
+    rf"|[\w\-./\\]*\w+Tests?\.(?:{TEST_EXT})"
+    r")"
     r"(?:::(?P<sym1>[A-Za-z_][\w]*))?"
     r"(?:\s*的\s*(?P<sym2>[^\s（(；;，,。\n]+))?"
 )
@@ -54,7 +74,8 @@ CARD_ITEM = re.compile(r"卡\s*#?\s*([A-Z]?\d+(?:\s*[/／]\s*[A-Z]?\d+)*)")
 SYMBOL = re.compile(r"[A-Za-z_][\w]{2,}")
 REQ_MARK = re.compile(r"(?:pytest\.mark\.req\(\s*[\"']|#\s*req:\s*|//\s*req:\s*|@req\s+)(R-[\w.\-]+)")
 
-CODE_EXT = (".py", ".ts", ".tsx", ".js", ".jsx", ".vue", ".go", ".rs", ".java", ".sql")
+CODE_EXT = (".py", ".ts", ".tsx", ".js", ".jsx", ".vue", ".go", ".rs", ".java", ".sql",
+            ".groovy", ".xml")
 
 
 def read_text(p: Path) -> str:
@@ -314,6 +335,20 @@ def symbol_hits(root: Path, f: str, sym):
     return False, f"符号 {sym} 在文件里找不到（死指针）"
 
 
+# v1.2.0（K32 · T04 测试债热区）两面开关：
+HEAT_ON = True   # 🔴 单占一行：变异探针臂（S28）按行首锚点整行替换打哑 T04，拆行=探针失锚。
+HEATMAP_MAX_LINES = 60   # 🔴 单占一行：--heatmap 输出封顶（K32 注记≤60 行，防红牌洪水逼人关尺）；S30 按行首锚点打小验证真被读。
+
+
+def _is_hot(e) -> bool:
+    """T04 热区判定（单源，lint_matrix 与 heatmap 共用）：有 code 定位 ∧ 验收行无测试指针
+    ∧ 无走查锚 ∧ 反扫无反标。只警不红——存量项目首跑必然大面积命中，警级不拦人（细则 §6.5）。"""
+    if not HEAT_ON:
+        return False
+    return bool(e.get("code")) and not e.get("tests") \
+        and not e.get("walkthrough") and not e.get("reverseTests")
+
+
 def lint_matrix(root: Path, strict=False):
     """→ (items, exited)  items=[(级别, 位置, 人话)]，级别 ∈ {"红","警"}"""
     items = []
@@ -377,10 +412,15 @@ def lint_matrix(root: Path, strict=False):
         if undeclared:
             items.append(("警", rel(root, mp),
                           f"{rid} 有 {len(undeclared)} 处测试反标，验收行里没有这个测试文件（首条 {undeclared[0]}）"))
+        # T04 测试债热区（v1.2.0 · K32）：判定单源＝_is_hot；警点名条款与模块，只警不红
+        if _is_hot(e):
+            items.append(("警", rel(root, mp),
+                          f"{rid} 测试债热区：有代码定位但四路皆无测试（验收行无测试指针/无走查锚/无反标）"
+                          f"——模块 {e.get('specKey', '')}，动刀前先补核心链路测试"))
     return items
 
 
-# v1.1.0（K02 · MUST-17 运行读数）：每次运行向本件 evidence/runs.log 追加一行读数——
+# v1.1.0（K02 · MUST-17 运行读数）：每次运行向证据家（skill 库根旁 __ever-spec-evidence/，K36 外移）的 runs.log 追加一行读数——
 # 目标项目零写入（只读承诺不变），写不进去静默跳过（尽力而为，绝不影响退出码）。
 # 环境变量 EVSPEC_RUNS_LOG 改落点（selftest 重定向进临时树用）。行格式单源＝细则 §6.7。
 RUNSLOG_ON = True   # 🔴 单占一行：变异探针臂（S22）按行首锚点整行替换，拆行=探针失锚。
@@ -389,7 +429,7 @@ RUNSLOG_ON = True   # 🔴 单占一行：变异探针臂（S22）按行首锚�
 def _append_runs_log(tool, action, where, red=None, warn=None, detail=""):
     try:
         log = Path(os.environ.get("EVSPEC_RUNS_LOG") or
-                   (Path(__file__).resolve().parent.parent / "evidence" / "runs.log"))
+                   (Path(__file__).resolve().parent.parent.parent / "__ever-spec-evidence" / "runs.log"))
         log.parent.mkdir(parents=True, exist_ok=True)
         parts = [datetime.now().strftime("%Y-%m-%dT%H:%M:%S"), tool, action, where]
         if red is not None:
@@ -430,6 +470,42 @@ def cmd_gen(args):
     return 0
 
 
+def _print_heatmap(root: Path):
+    """--heatmap（v1.2.0 · K32）：T04 热区按模块聚合输出，行数封顶 HEATMAP_MAX_LINES。
+    只读显示面：矩阵缺席/坏档只提示不拦人（与 T04 只警不红同一口径）。"""
+    mp = root / MATRIX_REL
+    if not mp.is_file():
+        print("[热区图] 无矩阵——先跑 gen --root <项目根> --apply 生成 trace/matrix.json 再看热区")
+        return
+    try:
+        m = json.loads(read_text(mp))
+    except json.JSONDecodeError:
+        print("[热区图] 矩阵不是合法 JSON，热区无从谈起（重跑 gen --apply 修复）")
+        return
+    zones = {}
+    reqs = m.get("requirements") or {}
+    for rid, e in reqs.items():
+        if _is_hot(e):
+            zones.setdefault(e.get("specKey") or "(无模块)", []).append(rid)
+    if not zones:
+        print("[热区图] 零热区：所有带代码定位的条款都有测试指针/走查锚/反标接住")
+        return
+    total = sum(len(v) for v in zones.values())
+    with_code = sum(1 for e in reqs.values() if e.get("code"))
+    rows = [f"  {mod}｜{len(rids)} 条｜{'、'.join(rids)}"
+            for mod, rids in sorted(zones.items(), key=lambda kv: (-len(kv[1]), kv[0]))]
+    lines = [f"[热区图] T04 测试债热区按模块聚合（{len(zones)} 模块 {total} 条，按条数降序）"]
+    budget = HEATMAP_MAX_LINES - 3   # 头行＋截断提示行＋汇总行各占 1
+    if len(rows) > budget:
+        lines += rows[:budget]
+        lines.append(f"  …（截断：其余 {len(rows) - budget} 个模块见 trace/matrix.json，先修热区多的模块）")
+    else:
+        lines += rows
+    lines.append(f"[热区汇总] 热区 {total} 条／带定位条款 {with_code} 条——警级不拦人，动刀前按存量树 S3 补核心链路测试")
+    for l in lines:
+        print(l)
+
+
 def cmd_check(args):
     root = Path(args.root).resolve()
     if not root.is_dir():
@@ -438,9 +514,11 @@ def cmd_check(args):
     items = lint_matrix(root, strict=args.strict)
     print(f"[trace_matrix check v{VERSION}] root={root}")
     for level, where, msg in items:
-        print(f"[{level}] T01/T02/T03｜{where}｜{msg}")
+        print(f"[{level}] T01–T04｜{where}｜{msg}")
     if not items:
-        print("[全绿] 矩阵活性、时效、反标三件零红零警")
+        print("[全绿] 矩阵活性、时效、反标、测试债热区四件零红零警")
+    if getattr(args, "heatmap", False):
+        _print_heatmap(root)
     reds = sum(1 for i in items if i[0] == "红")
     warns = len(items) - reds
     print(f"[汇总] 红 {reds}｜警 {warns}")
@@ -683,6 +761,240 @@ def cmd_selftest(args):
         rc_m22 == 0 and len(_rl_lines()) == n22,
         f"行数 {n22}→{len(_rl_lines())} 变异退码={rc_m22}")
 
+    # —— v1.2.0 S23~S30（K32 · T04 测试债热区）：有 code 定位 ∧ 验收行无测试指针 ∧ 无走查锚
+    # ∧ 反扫无反标 ⇒ 记警（只警不红——存量项目首跑必然大面积命中，警级不拦人）。
+    # 三态＝有测试零警／无测试警点名条款与模块／走查锚豁免；反标豁免；变异臂打哑识别面翻面；
+    # --heatmap 按模块聚合输出、行数封顶（K32 注记：防红牌洪水逼人关尺）。
+    rootH = mk_tree(tmp_root)          # 好树：R-1 有 tests＋走查锚，R-2 有 tests ⇒ 天然零热区
+    mH = gen(rootH)
+    (rootH / MATRIX_REL).parent.mkdir(parents=True, exist_ok=True)
+    (rootH / MATRIX_REL).write_text(json.dumps(mH, ensure_ascii=False), encoding="utf-8")
+    chk("S23 T04 三态·好树零热区警（有规格有测试不许误伤）",
+        not any("热区" in i[2] for i in lint_matrix(rootH)),
+        f"警={[i[2] for i in lint_matrix(rootH) if '热区' in i[2]]}")
+
+    (rootH / "app" / "report.py").write_text("def export_csv():\n    return True\n", encoding="utf-8")
+    (rootH / "specs" / "booking" / "spec.md").write_text(GOOD_SPEC + """
+#### R-3 | 报表导出
+当用户点击导出时，系统应生成 CSV 文件。
+- 状态：生效
+- 关键定位：app/report.py 的 export_csv
+""", encoding="utf-8")
+    mH2 = gen(rootH)
+    (rootH / MATRIX_REL).write_text(json.dumps(mH2, ensure_ascii=False), encoding="utf-8")
+    hot24 = [i for i in lint_matrix(rootH) if "热区" in i[2]]
+    chk("S24 T04 三态·有规格无测试 ⇒ 警（不红）且点名条款与模块",
+        len(hot24) == 1 and hot24[0][0] == "警" and "R-3" in hot24[0][2] and "booking" in hot24[0][2],
+        f"热区警={hot24}")
+
+    import io as _io_h
+    import contextlib as _ctx_h
+    bufH = _io_h.StringIO()
+    with _ctx_h.redirect_stdout(bufH):
+        rcH = cmd_check(argparse.Namespace(root=str(rootH), strict=False, heatmap=True))
+    outH = bufH.getvalue()
+    chk("S27 --heatmap 按模块聚合：点名模块 booking 与条款 R-3，退 0",
+        rcH == 0 and "booking" in outH and "R-3" in outH and "热区" in outH,
+        f"退码={rcH} 输出尾={outH[-96:] if outH else '（无）'}")
+
+    (rootH / "app" / "auth.py").write_text("def check_perm():\n    return True\n", encoding="utf-8")
+    (rootH / "specs" / "booking" / "spec.md").write_text(
+        read_text(rootH / "specs" / "booking" / "spec.md") + """
+#### R-4 | 权限拦截
+当无权限用户访问时，系统应拒绝该请求。
+- 状态：生效
+- 验收：走查清单第 3 条
+- 关键定位：app/auth.py 的 check_perm
+""", encoding="utf-8")
+    mH3 = gen(rootH)
+    (rootH / MATRIX_REL).write_text(json.dumps(mH3, ensure_ascii=False), encoding="utf-8")
+    hot25 = [i for i in lint_matrix(rootH) if "热区" in i[2]]
+    chk("S25 T04 三态·走查锚豁免（有 code 有走查锚无 tests 不记热区）",
+        len(hot25) == 1 and "R-3" in hot25[0][2] and "R-4" not in hot25[0][2],
+        f"热区警={hot25}")
+
+    hot_pre = [i for i in lint_matrix(rootH) if "热区" in i[2]]
+    rc_m28, out_m28 = run_mutant("HEAT_ON = ", "HEAT_ON = False",
+                                 ["check", "--root", str(rootH), "--heatmap"])
+    chk("S28 变异臂：HEAT_ON 打哑 ⇒ T04 识别面翻面（变异副本热区警消失且 heatmap 转零热区话术）",
+        len(hot_pre) >= 1 and rc_m28 == 0
+        and "R-3 测试债热区" not in (out_m28 or "") and "零热区" in (out_m28 or ""),
+        f"打哑前={len(hot_pre)} 变异退码={rc_m28} 打哑后含热区警={'R-3 测试债热区' in (out_m28 or '')}")
+
+    (rootH / "tests" / "test_report.py").write_text(
+        'import pytest\n\n@pytest.mark.req("R-3")\ndef test_export():\n    assert True\n', encoding="utf-8")
+    mH4 = gen(rootH)
+    (rootH / MATRIX_REL).write_text(json.dumps(mH4, ensure_ascii=False), encoding="utf-8")
+    hot26 = [i for i in lint_matrix(rootH) if "热区" in i[2]]
+    chk("S26 T04 三态·反标豁免（反扫抓到 R-3 反标 ⇒ 热区消）",
+        not any("R-3" in i[2] for i in hot26), f"热区警={hot26}")
+
+    # heatmap 封顶（K32 注记 ≤60 行）：65 个模块各 1 条热区条款 ⇒ 必截断
+    rootZ = mk_tree(tmp_root)
+    (rootZ / "app").mkdir(exist_ok=True)
+    for k in range(65):
+        mod = rootZ / "specs" / f"mod{k:02d}"
+        mod.mkdir()
+        (mod / "spec.md").write_text(
+            f"# 规格 mod{k:02d}\n\n#### R-K{k} | 条款 {k}\n当事件 {k} 发生，系统应处理 {k}。\n"
+            f"- 状态：生效\n- 关键定位：app/m{k}.py 的 handle_{k}\n", encoding="utf-8")
+        (rootZ / "app" / f"m{k}.py").write_text(f"def handle_{k}():\n    return {k}\n", encoding="utf-8")
+    mZ = gen(rootZ)
+    (rootZ / MATRIX_REL).parent.mkdir(parents=True, exist_ok=True)
+    (rootZ / MATRIX_REL).write_text(json.dumps(mZ, ensure_ascii=False), encoding="utf-8")
+    bufZ = _io_h.StringIO()
+    with _ctx_h.redirect_stdout(bufZ):
+        rcZ = cmd_check(argparse.Namespace(root=str(rootZ), strict=False, heatmap=True))
+    zlines = bufZ.getvalue().splitlines()
+    _zs = next((i for i, l in enumerate(zlines) if l.startswith("[热区图]")), None)
+    _ze = next((i for i, l in enumerate(zlines) if l.startswith("[热区汇总]")), None)
+    heat_block = zlines[_zs:_ze + 1] if _zs is not None and _ze is not None else []
+    chk("S29 --heatmap 行数封顶：65 模块热区输出 ≤60 行且带截断提示",
+        rcZ == 0 and heat_block and len(heat_block) <= 60 and any("截断" in l for l in heat_block),
+        f"热区块行数={len(heat_block)} 截断提示={'截断' in bufZ.getvalue()}")
+
+    rc_m30, out_m30 = run_mutant("HEATMAP_MAX_LINES = ", "HEATMAP_MAX_LINES = 3",
+                                 ["check", "--root", str(rootZ), "--heatmap"])
+    body30 = [l for l in (out_m30 or "").splitlines()
+              if l.startswith("  ") and "截断" not in l]
+    chk("S30 变异臂：HEATMAP_MAX_LINES 打小 ⇒ 截断提前发生（封顶参数真被读，防写死恒真）",
+        rc_m30 == 0 and len(body30) == 0 and "截断" in (out_m30 or ""),
+        f"数据行={len(body30)} 变异退码={rc_m30}")
+
+    # —— v1.3.0 S31~S38（K40 · 矩阵解析扩容）：LOC_ITEM/CODE_EXT +groovy/xml，TEST_ITEM 加
+    # 文件名 Tests 形态分支。夹具＝arm3-run1 真实行逐字（specs/invoice-ecode 形态），矩阵半链
+    # （with_code=0/with_tests=0）是三臂 run1 实锚事故。判据改写=解析器扩容，字段不动。
+    rootR = tmp_root / "p-arm3-replay"
+    (rootR / "specs" / "invoice-ecode").mkdir(parents=True)
+    _svc = (rootR / "applications" / "accounting" / "src" / "main" / "groovy"
+            / "org" / "apache" / "ofbiz" / "accounting" / "invoice")
+    _svc.mkdir(parents=True)
+    (rootR / "applications" / "datamodel" / "entitydef").mkdir(parents=True)
+    (rootR / "specs" / "invoice-ecode" / "spec.md").write_text(
+        "# 主规格 · 电子发票码迁移\n\n#### R-901 | 电子发票码迁移\n系统应把纸质发票迁移为电子发票并保持幂等。\n"
+        "- 状态：生效\n"
+        "- 验收：走查清单第 2 条（行为验证＝MigrateInvoiceElectronicCodeTests.groovy 的 "
+        "testMigrateInvoiceElectronicCodeBackfillAndIdempotency）\n"
+        "- 关键定位：applications/accounting/src/main/groovy/org/apache/ofbiz/accounting/invoice/"
+        "InvoiceServicesScript.groovy 的 migrateInvoiceElectronicCode()\n\n"
+        "#### R-902 | 发票实体模型\n系统应登记发票实体模型。\n"
+        "- 状态：生效\n"
+        "- 关键定位：applications/datamodel/entitydef/accounting-entitymodel.xml 的 Invoice\n",
+        encoding="utf-8")
+    (_svc / "InvoiceServicesScript.groovy").write_text(
+        "def migrateInvoiceElectronicCode() {\n    return true\n}\n", encoding="utf-8")
+    (rootR / "applications" / "datamodel" / "entitydef" / "accounting-entitymodel.xml").write_text(
+        '<entities>\n    <entity entity-name="Invoice" '
+        'package-name="org.apache.ofbiz.accounting.invoice"/>\n</entities>\n', encoding="utf-8")
+    (rootR / "MigrateInvoiceElectronicCodeTests.groovy").write_text(
+        "class MigrateInvoiceElectronicCodeTests {\n"
+        "    void testMigrateInvoiceElectronicCodeBackfillAndIdempotency() {\n"
+        "    }\n}\n", encoding="utf-8")
+    mR = gen(rootR)
+    r901 = mR["requirements"]["R-901"]
+    r902 = mR["requirements"]["R-902"]
+    chk("S31 arm3 回放·groovy 符号抽取（关键定位 .groovy 路径＋ 的 片段）",
+        {"file": "applications/accounting/src/main/groovy/org/apache/ofbiz/accounting/invoice/"
+                 "InvoiceServicesScript.groovy",
+         "symbol": "migrateInvoiceElectronicCode"} in r901["code"],
+        f"实际={r901['code']}")
+    chk("S32 arm3 回放·xml 实体名抽取（关键定位 .xml 路径）",
+        {"file": "applications/datamodel/entitydef/accounting-entitymodel.xml",
+         "symbol": "Invoice"} in r902["code"],
+        f"实际={r902['code']}")
+    chk("S33 arm3 回放·文件名 Tests 形态抽取（Java 系测试不在 tests/ 目录）",
+        {"file": "MigrateInvoiceElectronicCodeTests.groovy",
+         "symbol": "testMigrateInvoiceElectronicCodeBackfillAndIdempotency"} in r901["tests"],
+        f"实际={r901['tests']}")
+    chk("S35 arm3 真实两行回放：with_code>=2 ∧ with_tests>=1（半链修复）",
+        mR["summary"]["with_code"] >= 2 and mR["summary"]["with_tests"] >= 1,
+        f"摘要={mR['summary']}")
+
+    # 防误伤反例：Contest/Latest 只含小写 test 子串，文件名形态不得命中（大小写敏感是判据一半）
+    rootD = mk_tree(tmp_root)
+    spD = rootD / "specs" / "booking" / "spec.md"
+    spD.write_text(read_text(spD).replace(
+        "- 验收：tests/test_cancel.py 的 test_cancel_a~b",
+        "- 验收：Contest.py 的 test_con 与 Latest.vue 的 test_lat"), encoding="utf-8")
+    mD = gen(rootD)
+    chk("S34 防误伤反例：Contest/Latest（小写 test 子串）不命中测试定位 ⇒ tests 空",
+        mD["requirements"]["R-2"]["tests"] == [],
+        f"实际={mD['requirements']['R-2']['tests']}")
+
+    # T01 活性对 .groovy 有牙：符号在盘零红；符号不在盘 ⇒ 红且点名条款
+    rootT = mk_tree(tmp_root)
+    (rootT / "specs" / "booking" / "spec.md").write_text(GOOD_SPEC + """
+#### R-9 | groovy 活性
+系统应迁移电子发票码。
+- 状态：生效
+- 关键定位：svc/InvoiceServicesScript.groovy 的 migrateInvoiceElectronicCode
+""", encoding="utf-8")
+    (rootT / "svc").mkdir()
+    (rootT / "svc" / "InvoiceServicesScript.groovy").write_text(
+        "def migrateInvoiceElectronicCode() {\n    return true\n}\n", encoding="utf-8")
+    mT = gen(rootT)
+    (rootT / MATRIX_REL).parent.mkdir(parents=True, exist_ok=True)
+    (rootT / MATRIX_REL).write_text(json.dumps(mT, ensure_ascii=False), encoding="utf-8")
+    green_T = [i for i in lint_matrix(rootT) if i[0] == "红"]
+    (rootT / "svc" / "InvoiceServicesScript.groovy").write_text(
+        "def renamed() {\n    return true\n}\n", encoding="utf-8")
+    red_T = [i for i in lint_matrix(rootT) if i[0] == "红"]
+    chk("S36 T01 对 .groovy 有牙：符号不在盘 ⇒ 红且点名条款（符号在盘零红）",
+        not green_T and any("R-9" in i[2] for i in red_T),
+        f"符号在盘红={green_T} 符号不在盘红={red_T}")
+
+    # 变异臂：LOC_EXT/TEST_EXT 打哑 ⇒ 抽取面归零（单占行锚点被钉住）
+    rc_m37, out_m37 = run_mutant("LOC_EXT = ", 'LOC_EXT = "(?!x)x"', ["gen", "--root", str(rootR)])
+    chk("S37 变异臂：LOC_EXT 打哑 ⇒ gen 摘要有符号归零（code 抽取面被钉住）",
+        rc_m37 == 0 and "有符号 0" in (out_m37 or ""),
+        f"变异退码={rc_m37} 摘要行={[l for l in (out_m37 or '').splitlines() if '摘要' in l]}")
+    rc_m38, out_m38 = run_mutant("TEST_EXT = ", 'TEST_EXT = "(?!x)x"', ["gen", "--root", str(rootR)])
+    chk("S38 变异臂：TEST_EXT 打哑 ⇒ gen 摘要有测试归零（tests 抽取面被钉住）",
+        rc_m38 == 0 and "有测试 0" in (out_m38 or ""),
+        f"变异退码={rc_m38} 摘要行={[l for l in (out_m38 or '').splitlines() if '摘要' in l]}")
+
+    # —— v1.4.0 S39~S41（K46 · 二轮批 F2 面）：TEST_ITEM 分支①扩嵌套多级子目录＋左边界防误伤。
+    # 事故锚＝K37 salt 实锚（层1 自证逐字）：tests/pytests/unit/modules/win_lgpo/… 嵌套布局
+    # 全不命中 ⇒ T04 热区误报×4；contest/data.py 子串陷阱（"contest/" 含 "test/"）现役误命中
+    # 实锤（K46 探针读数）——扩嵌套同时必须钉左边界，否则陷阱变误报新源。
+    rootN = mk_tree(tmp_root)
+    spN = rootN / "specs" / "booking" / "spec.md"
+    spN.write_text(read_text(spN).replace(
+        "- 验收：tests/test_rules.py::test_window＋走查清单第 3、4 条",
+        "- 验收：tests/pytests/unit/modules/win_lgpo/test__policy_info.py::test_policy_info"
+        "＋tests/pytests/unit/modules/win_lgpo/test_admx_policies.py"
+        "＋tests/pytests/unit/modules/win_lgpo/test_reg_pol.py＋走查清单第 3、4 条"), encoding="utf-8")
+    for tp, fn in (("tests/pytests/unit/modules/win_lgpo/test__policy_info.py", "test_policy_info"),
+                   ("tests/pytests/unit/modules/win_lgpo/test_admx_policies.py", "test_admx_policies"),
+                   ("tests/pytests/unit/modules/win_lgpo/test_reg_pol.py", "test_reg_pol")):
+        fN = rootN / tp
+        fN.parent.mkdir(parents=True, exist_ok=True)
+        fN.write_text(f"def {fn}():\n    pass\n", encoding="utf-8")
+    mN = gen(rootN)
+    files39 = {t["file"] for t in mN["requirements"]["R-1"]["tests"]}
+    chk("S39 F2 回放：tests/pytests/unit/modules/win_lgpo/ 嵌套路径三行抽取（K37 salt 实锚形态）",
+        files39 == {"tests/pytests/unit/modules/win_lgpo/test__policy_info.py",
+                    "tests/pytests/unit/modules/win_lgpo/test_admx_policies.py",
+                    "tests/pytests/unit/modules/win_lgpo/test_reg_pol.py"}
+        and mN["summary"]["with_tests"] >= 1,
+        f"实际={sorted(files39)} 摘要={mN['summary']}")
+
+    rootX = mk_tree(tmp_root)
+    spX = rootX / "specs" / "booking" / "spec.md"
+    spX.write_text(read_text(spX).replace(
+        "- 验收：tests/test_cancel.py 的 test_cancel_a~b",
+        "- 验收：contest/data.py 的 parser 校验"), encoding="utf-8")
+    mX = gen(rootX)
+    chk("S40 防误伤反例：contest/（含 test/ 子串）目录不命中测试定位 ⇒ tests 空",
+        mX["requirements"]["R-2"]["tests"] == [],
+        f"实际={mX['requirements']['R-2']['tests']}")
+
+    rc_m41, out_m41 = run_mutant("TEST_DIR_SEG = ", 'TEST_DIR_SEG = r"(?!x)x"',
+                                 ["gen", "--root", str(rootN)])
+    chk("S41 变异臂：TEST_DIR_SEG 打哑 ⇒ 嵌套回放有测试归零（嵌套分支识别面被钉住）",
+        rc_m41 == 0 and "有测试 0" in (out_m41 or ""),
+        f"变异退码={rc_m41} 摘要行={[l for l in (out_m41 or '').splitlines() if '摘要' in l]}")
+
     # —— 零写入证据：临时树之外不许动
     chk("S18 临时树落在 tmp-root 内", tmp_root.is_dir() and home not in tmp_root.parents, f"tmp_root={tmp_root}")
 
@@ -707,9 +1019,10 @@ def main(argv=None):
     g.add_argument("--root", required=True)
     g.add_argument("--apply", action="store_true", help="真写盘")
     g.set_defaults(func=cmd_gen)
-    c = sub.add_parser("check", help="只读校验矩阵活性/时效/反标")
+    c = sub.add_parser("check", help="只读校验矩阵活性/时效/反标/测试债热区")
     c.add_argument("--root", required=True)
     c.add_argument("--strict", action="store_true", help="把警当红")
+    c.add_argument("--heatmap", action="store_true", help="按模块聚合 T04 测试债热区输出（封顶 60 行）")
     c.set_defaults(func=cmd_check)
     s = sub.add_parser("selftest", help="红例自证（只写临时树）")
     s.add_argument("--tmp-root", default=None)

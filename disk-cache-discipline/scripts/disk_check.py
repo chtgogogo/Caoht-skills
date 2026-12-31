@@ -13,9 +13,9 @@ disk_check.py · 磁盘与缓存纪律体检（默认只读 · 对文件系统�
 
 清理与迁移是**独立显式入口**，默认体检不碰它们，它们也不在干跑阶段写一个字节：
   --clean     按目录「构成」定性（不按目录名判可删），非再生缓存类需白名单确认，--apply 才真删
-  --migrate   占用核查 → 复制 → 逐文件校验 → 切换 → 回退，--apply 才动，--rollback 撤销
+  --migrate   占用核查 → 复制 → 逐文件校验 → 切换 → 回退，--apply 才动，--rollback 预演回退，加 --apply 才撤销
 
-用法（本机解释器只用 py，python 是商店占位件）：
+用法（按本机选择 Python 启动器）：
     py disk_check.py                                 # 常规体检（只读）
     py disk_check.py --scan-user                     # 附带扫描系统盘可疑大目录
     py disk_check.py --threshold 20                  # 临时改阈值
@@ -42,7 +42,7 @@ from pathlib import Path
 
 IS_WINDOWS = os.name == "nt"
 SKILL_DIR = Path(__file__).resolve().parent.parent
-SCRIPT_VERSION = "v1.2"
+SCRIPT_VERSION = "v1.3.0"
 
 DEFAULT_FREE_GB_THRESHOLD = 15.0
 DEFAULT_DATA_DRIVES = "auto"          # auto = 本机在场的所有盘（含系统盘，逐盘独立判阈）
@@ -141,7 +141,7 @@ def is_on_system_drive(p, cfg):
 def is_reparse_point(p) -> bool:
     """判「是不是链接（junction / symlink）」。
 
-    🔴 os.path.islink 对 junction 恒 False（本机血案判据：顺着 junction 删会把真实数据端掉），
+    🔴 os.path.islink 对 junction 恒 False（不能仅凭此方法判断目录联接），
     所以改用重解析点属性——不挑 Python 版本、不挑是否管理员。
     """
     if not IS_WINDOWS:
@@ -321,6 +321,7 @@ def check_free_space(cfg):
         if free_gb < thr:
             low.append(f"{label} 仅剩 {free_gb:.1f} GB（阈值 {thr:g} GB）")
     if low:
+        infos.append("[4] 实测盘容量：" + "；".join(detail))
         fails.append("[4] 空间预警：%d 个盘低于阈值（逐盘独立判定，含数据盘）\n        %s\n"
                      "        处置：这些盘一律禁止未确认的大规模写入；先清理或改落盘目标"
                      % (len(low), "\n        ".join(low)))
@@ -330,7 +331,7 @@ def check_free_space(cfg):
     else:
         warns.append("[4] 空间预警：没有任何盘被检查到（盘符全部不在场）——这不算健康")
     if unchecked:
-        infos.append("[4] 空间预警：" + "；".join(unchecked))
+        warns.append("[4] 空间预警：" + "；".join(unchecked))
 
 
 # ------------------------------------------------------------------ [1] 环境变量
@@ -619,12 +620,18 @@ def allowlisted(path, entries):
     return None
 
 
+def walk_failure(exc):
+    raise RuntimeError("目录不可完整读取，已中止：%s" % exc)
+
+
 def safe_delete_tree(target):
     """自建递归删除：先整树确认没有重解析点，再自底向上删。
 
-    🔴 不用 shutil.rmtree——它会把 junction 当普通目录钻进去，顺着链接删到真实数据。
+    不依赖具体工具或版本对链接的处理方式。
     """
-    for root, dirs, files in os.walk(str(target)):
+    if is_reparse_point(target) or not target.is_dir() or target.resolve().parent == target.resolve():
+        raise RuntimeError("拒绝删除链接、盘根或非目录")
+    for root, dirs, files in os.walk(str(target), onerror=walk_failure):
         for name in list(dirs) + list(files):
             fp = Path(root) / name
             if is_reparse_point(fp):
@@ -737,7 +744,9 @@ def sha256_of(path, chunk=1 << 20):
 def tree_manifest(root, with_hash=True):
     """相对路径 → (size, sha256 或 None)；遇链接即报错（不跟着链接走）。"""
     out = {}
-    for dirpath, dirs, files in os.walk(str(root)):
+    if is_reparse_point(root) or not Path(root).is_dir():
+        raise RuntimeError("无法核实实体目录 %s" % root)
+    for dirpath, dirs, files in os.walk(str(root), onerror=walk_failure):
         for name in files:
             fp = Path(dirpath) / name
             if is_reparse_point(fp):
@@ -759,7 +768,9 @@ def copy_tree(src, dst, reporter=None):
     src, dst = Path(str(src)), Path(str(dst))
     dst.mkdir(parents=True, exist_ok=True)
     n = 0
-    for dirpath, dirs, files in os.walk(str(src)):
+    for dirpath, dirs, files in os.walk(str(src), onerror=walk_failure):
+        if any(is_reparse_point(Path(dirpath) / name) for name in dirs + files):
+            raise RuntimeError("源目录含链接，未继续复制")
         rel = os.path.relpath(dirpath, str(src))
         target_dir = dst if rel == "." else dst / rel
         target_dir.mkdir(parents=True, exist_ok=True)
@@ -781,16 +792,21 @@ def create_junction(link, target):
 
 
 def remove_junction(link):
-    """摘链只准 `cmd /c rmdir`（不带 /S）——带 /S 或 rm -rf 会顺链接删到真实数据。"""
-    if not IS_WINDOWS:
-        os.unlink(str(link))
+    """只摘已经确认过的链接。"""
+    try:
+        if not is_reparse_point(link):
+            return False, "并非链接"
+        if IS_WINDOWS:
+            os.rmdir(link)
+        else:
+            os.unlink(link)
         return True, ""
-    code, out = run_cmd(["cmd", "/c", "rmdir", str(link)])
-    return code == 0, (out or "")
+    except OSError as exc:
+        return False, str(exc)
 
 
 def migrate_status(src, dst):
-    """幂等检测三态（SKILL.md §三）：已是正确链接就停止，绝不再挪一次。"""
+    """幂等检测三态（参见 references/storage.md）：已是正确链接就停止，绝不再挪一次。"""
     s = Path(str(src))
     if is_reparse_point(s):
         tgt = link_target(s)
@@ -814,7 +830,7 @@ def run_migrate(cfg, src, dst, apply_, rollback, journal_arg):
         if not IS_WINDOWS:
             infos.append("[migrate] 本平台不是 Windows：回退依赖的链接机制不存在，未检查、不执行")
             return 1
-        return do_rollback(jpath)
+        return do_rollback(jpath, apply_, src, dst)
     if not src or not dst:
         fails.append("[migrate] 需要 --from 与 --to（迁移不猜路径）")
         return 1
@@ -831,7 +847,7 @@ def run_migrate(cfg, src, dst, apply_, rollback, journal_arg):
         oks.append("[migrate] %s 已是链接且指向 %s：无需迁移，已停止（幂等检测生效）" % (src, tgt))
         return 0
     if state == "wrong-link":
-        fails.append("[migrate] %s 是链接但指向 %s：请先 `cmd /c rmdir \"%s\"` 摘链再重跑（本工具不代摘链）"
+        fails.append("[migrate] %s 是链接但指向 %s：请先核对 %s 的真实目标，不自动改链"
                      % (src, tgt, src))
         return 1
     s = Path(str(src))
@@ -839,7 +855,15 @@ def run_migrate(cfg, src, dst, apply_, rollback, journal_arg):
         fails.append("[migrate] --from %s 不是实体目录（不存在或不是目录），未检查" % src)
         return 1
     d = Path(str(dst))
-    if d.exists() and any(d.iterdir()):
+    if not s.is_absolute() or not d.is_absolute() or not s.name or not d.name:
+        fails.append("[migrate] 请用盘根以下的绝对目录")
+        return 1
+    if (is_reparse_point(d) or s.resolve() in d.resolve().parents or d.resolve() in s.resolve().parents
+            or s.resolve() == d.resolve() or s.resolve() in jpath.resolve().parents
+            or d.resolve() in jpath.resolve().parents or jpath.resolve() in (s.resolve(), d.resolve())):
+        fails.append("[migrate] 源、目标、登记文件必须相互独立，目标不能是链接")
+        return 1
+    if d.exists() and (not d.is_dir() or any(d.iterdir())):
         fails.append("[migrate] --to %s 已存在且非空：拒绝往别人的目录里倒东西" % dst)
         return 1
     if is_on_system_drive(dst, cfg):
@@ -879,10 +903,8 @@ def run_migrate(cfg, src, dst, apply_, rollback, journal_arg):
     infos.append("[migrate] ②复制完成：%d 个文件" % n)
     try:
         a, b = tree_manifest(s), tree_manifest(d)
-    except RuntimeError as exc:
-        remove_tree_quiet(d)
-        jpath.unlink(missing_ok=True)
-        fails.append("[migrate] [中止·③校验] %s（源目录未动，目标已收回）" % exc)
+    except (OSError, RuntimeError) as exc:
+        fails.append("[migrate] [中止·③校验] %s（源目录未动，目标与登记文件保留）" % exc)
         return 1
     if a != b:
         only_src = sorted(set(a) - set(b))[:5]
@@ -892,7 +914,7 @@ def run_migrate(cfg, src, dst, apply_, rollback, journal_arg):
                               "steps_done": ["occupancy", "copy"],
                               "detail": {"只在源": only_src, "只在目标": only_dst, "内容不同": diff}})
         fails.append("[migrate] [中止·③校验] 复制结果与源不一致（源目录未动）。"
-                     "只在源 %s｜只在目标 %s｜不同 %s → 用 --rollback 撤销"
+                     "只在源 %s｜只在目标 %s｜不同 %s → 用 --rollback 预演回退，加 --apply 才撤销"
                      % (only_src, only_dst, diff))
         return 1
     oks.append("[migrate] ③校验通过：%d 个文件 size+sha256 全部一致" % len(a))
@@ -914,28 +936,35 @@ def run_migrate(cfg, src, dst, apply_, rollback, journal_arg):
         fails.append("[migrate] [中止·⑤建链] mklink 失败：%s（源目录已还原，登记已清）" % out)
         return 1
     mark_journal(jpath, "linked")
-    probe = Path(str(s)) / ".disk_check_write_test"
+    import uuid
+    probe = Path(str(s)) / (".disk_check_write_test_" + uuid.uuid4().hex)
     try:
-        probe.write_text("ok", encoding="utf-8")
-        back = probe.read_text(encoding="utf-8")
+        with probe.open("x", encoding="utf-8") as handle:
+            handle.write("ok")
+        back = (d / probe.name).read_text(encoding="utf-8")
         if back != "ok":
             raise IOError("读回内容不符")
         probe.unlink()
     except OSError as exc:
-        remove_junction(str(s))
+        ok, detail = remove_junction(str(s))
         try:
+            if not ok:
+                raise OSError(detail)
             os.rename(old, str(s))
-        except OSError:
-            pass
-        jpath.unlink(missing_ok=True)
-        fails.append("[migrate] [中止·⑥写测试] 跨链接写失败：%s（已回退）" % exc)
+            jpath.unlink()
+        except OSError as restore:
+            fails.append("[migrate] 试写失败：%s。回退未完成：%s。保留原件与登记文件" % (exc, restore))
+            return 1
+        fails.append("[migrate] [中止·⑥写测试] 跨链接写失败：%s（源已还原，目标保留）" % exc)
         return 1
     infos.append("[migrate] ⑤建链 + ⑥跨链接写测试通过")
     try:
+        if tree_manifest(old) != a or tree_manifest(d) != a:
+            raise RuntimeError("切换期间内容有变动，不清理原件")
         freed = safe_delete_tree(Path(old))
     except (OSError, RuntimeError) as exc:
         mark_journal(jpath, "old_not_deleted", old_path=old)
-        warns.append("[migrate] [注意·⑦] 链接已生效，但原目录 %s 没能删掉：%s——请人工确认后再删（数据双份，不影响读写）"
+        warns.append("[migrate] [注意·⑦] 链接已生效，但原目录 %s 没能删掉：%s——原件与目标需重新核验"
                      % (old, exc))
         return 0
     mark_journal(jpath, "done")
@@ -955,62 +984,84 @@ def mark_journal(path, stage, **extra):
     data.update(extra)
     try:
         write_journal(path, data)
-    except OSError:
-        pass
+    except OSError as exc:
+        raise RuntimeError("迁移阶段登记失败，请先核对现场") from exc
 
 
-def remove_tree_quiet(p):
-    try:
-        safe_delete_tree(Path(str(p)))
-    except (OSError, RuntimeError):
-        pass
-
-
-def do_rollback(jpath):
-    """按登记文件把迁移倒回去。原则：源侧数据优先还原，目标侧只在「源还在场」时才回收。"""
+def do_rollback(jpath, apply_, expected_src=None, expected_dst=None):
+    """默认预演。仅恢复可确认的阶段，发现写入分歧时保留各份数据。"""
     data = read_journal(jpath)
-    if not data:
-        fails.append("[migrate] [回退] 读不到登记文件 %s，不做任何猜测式删除" % jpath)
+    if not isinstance(data, dict) or is_reparse_point(jpath):
+        fails.append("[rollback] 需要可读取的本次迁移登记文件")
         return 1
-    stage = data.get("stage", "")
-    src, dst, old = data.get("src", ""), data.get("dst", ""), data.get("old_path", "")
-    steps = []
-
-    if stage in ("linked", "old_not_deleted") and is_reparse_point(src):
-        ok, out = remove_junction(src)
-        if not ok:
-            fails.append("[migrate] [回退受阻] 摘链失败：%s（请手工 `cmd /c rmdir \"%s\"` 后重试）"
-                         % (out, src))
-            return 1
-        steps.append("摘掉链接 %s" % src)
-    if old and Path(str(old)).is_dir() and not Path(str(src)).exists():
-        try:
-            os.rename(str(old), str(src))
-            steps.append("原目录复位 %s" % src)
-        except OSError as exc:
-            fails.append("[migrate] [回退受阻] 原目录复位失败：%s（%s 仍在，请手工改名）" % (exc, old))
-            return 1
-    if stage in ("copying", "verify_failed") and Path(str(dst)).exists():
-        if Path(str(src)).exists():
-            remove_tree_quiet(dst)
-            gone = not Path(str(dst)).exists()
-            steps.append("收回复制阶段的目标目录 %s（%s）" % (dst, "已清空" if gone else "未能清空"))
-            if not gone:
-                fails.append("[migrate] [回退受阻] 目标目录 %s 没清干净，登记文件保留" % dst)
-                return 1
+    stage = data.get("stage")
+    copying = stage in ("copying", "verify_failed")
+    linked = stage in ("linked", "old_not_deleted")
+    if not (copying or linked or stage == "source_renamed"):
+        fails.append("[rollback] 阶段未知或已完成，未执行")
+        return 1
+    if not all(isinstance(data.get(k), str) and data[k] for k in ("src", "dst")):
+        fails.append("[rollback] 缺少源或目标")
+        return 1
+    src, dst = Path(data["src"]), Path(data["dst"])
+    old = Path(str(src) + ".__migrating_old__")
+    try:
+        if any(not p.is_absolute() or ".." in p.parts or not p.name for p in (src, dst)):
+            raise RuntimeError("仅处理盘根以下的绝对路径")
+        if (expected_src and src != Path(expected_src)) or (expected_dst and dst != Path(expected_dst)):
+            raise RuntimeError("显式路径与登记记录不符")
+        if is_reparse_point(dst) or is_reparse_point(old):
+            raise RuntimeError("目标或原件已变成链接")
+        if linked:
+            if migrate_status(src, dst)[0] != "already":
+                raise RuntimeError("当前联接与登记不符")
+        elif is_reparse_point(src):
+            raise RuntimeError("源路径发生变化")
+        original = src if copying else old
+        if not copying:
+            if str(old) != data.get("old_path") or not old.is_dir():
+                raise RuntimeError("原目录备份缺失或位置不符")
+            if not linked and src.exists():
+                raise RuntimeError("源路径已被占用")
+        a, b, j = original.resolve(), dst.resolve(), jpath.resolve()
+        if (a == b or a in b.parents or b in a.parents or a in j.parents or b in j.parents
+                or a.parent == a or b.parent == b):
+            raise RuntimeError("数据目录与登记文件范围重叠")
+        source_files = tree_manifest(original)
+        if copying:
+            if dst.exists():
+                target_files = tree_manifest(dst)
+                if any(source_files.get(k) != val for k, val in target_files.items()):
+                    raise RuntimeError("目标有新增或不同文件，请保留两份数据")
+                for root, dirs, _ in os.walk(str(dst), onerror=walk_failure):
+                    if any(not (src / (Path(root) / d).relative_to(dst)).is_dir() for d in dirs):
+                        raise RuntimeError("目标有新增子目录")
+            plan = "保留源，回收经核对的中间副本"
         else:
-            steps.append("目标目录 %s 未动（源目录不在场，不敢删目标）" % dst)
-
-    for s in steps:
-        oks.append("[migrate] [回退] %s" % s)
-    src_back = Path(str(src)).exists()
-    if stage in ("linked", "old_not_deleted") and src_back and Path(str(dst)).exists():
-        oks.append("[migrate] [回退] 数据仍是双份（%s 与 %s）——源侧已复位，目标侧请人工核对后再删" % (src, dst))
-    else:
-        jpath.unlink(missing_ok=True)
-        oks.append("[migrate] [回退] 完成到阶段 %s｜源目录%s｜登记文件已清"
-                   % (stage, "在场" if src_back else "不在场"))
-    return 0
+            if tree_manifest(dst) != source_files:
+                raise RuntimeError("原件与目标内容不一致，保留现场")
+            plan = "恢复原目录，保留迁移目标"
+        infos.append("[rollback] %s | %s → %s | %s" % (stage, src, dst, plan))
+        if not apply_:
+            infos.append("[rollback] 仅预演，未改动。核实后加 --apply 执行")
+            return 0
+        if copying:
+            if dst.exists():
+                safe_delete_tree(dst)
+        else:
+            if linked:
+                ok, out = remove_junction(str(src))
+                if not ok:
+                    raise RuntimeError("摘链失败：%s" % out)
+            os.rename(str(old), str(src))
+        if not src.is_dir() or tree_manifest(src) != source_files:
+            raise RuntimeError("源目录复核未通过")
+        jpath.unlink()
+        oks.append("[rollback] 已复核源目录并清除登记文件")
+        return 0
+    except (OSError, RuntimeError, ValueError) as exc:
+        fails.append("[rollback] 回退未完成，保留登记文件：%s" % exc)
+        return 1
 
 
 # ------------------------------------------------------------------ 输出与入口
@@ -1062,6 +1113,14 @@ def main(argv=None):
     if args.version:
         print("disk_check.py %s" % SCRIPT_VERSION)
         return 0
+    if args.clean and args.migrate:
+        ap.error("--clean 与 --migrate 只能选一个")
+    if (args.rollback or args.journal or args.from_ or args.to_) and not args.migrate:
+        ap.error("回退、登记文件和迁移路径需要 --migrate")
+    if args.apply and not (args.clean or args.migrate):
+        ap.error("--apply 需要指定清理或迁移动作")
+    if args.target and not args.clean:
+        ap.error("--target 仅用于 --clean")
     cfg = build_config(args)
     if args.clean:
         code = run_clean(cfg, args.target, args.apply)

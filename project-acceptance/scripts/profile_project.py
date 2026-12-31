@@ -17,7 +17,7 @@
 本脚本是"初筛"不是"终判":
   - 疑似凭据必须人工逐条确认后才可写进报告;
   - 自带正则是**初筛**(覆盖面有限), 建议补用成熟扫描组件 gitleaks / detect-secrets /
-    TruffleHog(见 SKILL.md §8), 二者结论不一致时以更严者为准;
+    TruffleHog(见 references/tooling-cheatsheet.md), 二者结论不一致时以更严者为准;
   - **未扫到 ≠ 没有**: 凡 coverage.insufficient = true, 报告不得写"凭据扫描通过",
     只能写"覆盖范围内未初筛命中"并把未检查清单抄进报告。
 """
@@ -27,6 +27,7 @@ import json
 import os
 import re
 import subprocess
+import stat
 import sys
 from collections import Counter
 
@@ -260,7 +261,9 @@ def safe_read(path, max_bytes=DEFAULT_MAX_READ_BYTES):
 def run_git(root, *args):
     try:
         out = subprocess.run(
-            ["git", "-C", root] + list(args), capture_output=True, text=True,
+            ["git", "--no-optional-locks", "-C", root] + list(args),
+            env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
+            capture_output=True, text=True,
             timeout=15, encoding="utf-8", errors="ignore")
         return out.returncode, (out.stdout or "").strip(), (out.stderr or "").strip()
     except (OSError, subprocess.TimeoutExpired):
@@ -268,10 +271,22 @@ def run_git(root, *args):
 
 
 # ---------------------------------------------------------------- 目录遍历（带覆盖统计）
+def excluded_link(path):
+    """Do not descend into links or Windows reparse points, even when counting."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return True
+    return (stat.S_ISLNK(st.st_mode) or
+            bool(getattr(st, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT) or
+            not (stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode)))
+
+
 def count_tree(path, limit=2000):
     """数一棵被剪掉的子树里有多少文件（带上限，宁可报「≥」也不报 0）。"""
     n, capped = 0, False
     for _base, _dirs, names in os.walk(path):
+        _dirs[:] = [d for d in _dirs if not excluded_link(os.path.join(_base, d))]
         n += len(names)
         if n >= limit:
             capped = True
@@ -291,8 +306,15 @@ def walk_project(root, max_files=DEFAULT_MAX_FILES, max_depth=DEFAULT_MAX_DEPTH)
         "dirs_pruned_by_depth": [],
         "dirs_skipped_by_name": [],
     }
-    cap_hit = False
-    for base, dirs, names in os.walk(root):
+    st["unreadable_dirs"] = []
+    st["links_skipped"] = []
+    st["excluded_metadata"] = []
+
+    def unreadable(exc):
+        st["unreadable_dirs"].append(rel(root, exc.filename or root))
+
+    cap_hit = max_files == 0
+    for base, dirs, names in os.walk(root, onerror=unreadable):
         rel_base = rel(root, base)
         if rel_base == ".":
             rel_base = ""
@@ -300,7 +322,13 @@ def walk_project(root, max_files=DEFAULT_MAX_FILES, max_depth=DEFAULT_MAX_DEPTH)
         kept = []
         for d in sorted(dirs):
             child = "%s/%s" % (rel_base, d) if rel_base else d
-            if d in SKIP_DIRS or d == ".git":
+            if d == ".git":
+                st["excluded_metadata"].append(child)
+                continue
+            if excluded_link(os.path.join(base, d)):
+                st["unreadable_dirs"].append(child)
+                continue
+            if d in SKIP_DIRS:
                 st["dirs_skipped_by_name"].append(child)
                 continue
             if depth + 1 > max_depth:
@@ -314,8 +342,15 @@ def walk_project(root, max_files=DEFAULT_MAX_FILES, max_depth=DEFAULT_MAX_DEPTH)
         if depth > max_depth:
             st["files_excluded_by_depth_cap"] += len(names)
             continue
-        for n in names:
+        for n in sorted(names):
+            location = os.path.join(base, n)
+            if n == ".git":
+                st["excluded_metadata"].append(rel(root, location))
+                continue
             st["files_seen"] += 1
+            if excluded_link(location):
+                st["links_skipped"].append(rel(root, location))
+                continue
             if cap_hit:
                 st["files_excluded_by_file_cap"] += 1
                 continue
@@ -483,6 +518,18 @@ def credential_scan(root, files, max_files=DEFAULT_MAX_CREDENTIAL_FILES,
 # ---------------------------------------------------------------- 覆盖范围判定
 def build_coverage(walk_st, lang_st, cred_st):
     limits, unchecked_dirs = [], []
+    if not walk_st["files_collected"] or (not lang_st["scanned"] and not cred_st["scanned"]):
+        limits.append({"kind": "无可检查样本", "cap": None, "excluded": 0,
+                       "detail": "目录为空或没有成功读取任何适用文件，不能推断项目状态"})
+    for key, label in (("unreadable_dirs", "未进入的目录或目录链接"),
+                       ("links_skipped", "无法确认的文件、链接或特殊文件")):
+        entries = walk_st.get(key, [])
+        if entries:
+            limits.append({"kind": label, "cap": None, "excluded": len(entries),
+                           "detail": "未读取，避免把其他目录的事实归入本项目"})
+            if key == "unreadable_dirs":
+                unchecked_dirs.extend(entries)
+
     if walk_st["files_excluded_by_file_cap"]:
         limits.append({"kind": "文件数上限", "cap": walk_st["max_files"],
                        "excluded": walk_st["files_excluded_by_file_cap"],
@@ -493,7 +540,7 @@ def build_coverage(walk_st, lang_st, cred_st):
                        "detail": "%d 个子树因超过深度上限整棵不进入，其中 %d 个文件一个字节都没读"
                                  % (len(walk_st["dirs_pruned_by_depth"]),
                                     walk_st["files_excluded_by_depth_cap"])})
-        unchecked_dirs += [e["dir"] for e in walk_st["dirs_pruned_by_depth"][:LIST_CAP]]
+        unchecked_dirs += [e["dir"] for e in walk_st["dirs_pruned_by_depth"]]
     if walk_st["dirs_skipped_by_name"]:
         limits.append({"kind": "跳过目录名单", "cap": len(SKIP_DIRS),
                        "excluded": len(walk_st["dirs_skipped_by_name"]),
@@ -501,7 +548,7 @@ def build_coverage(walk_st, lang_st, cred_st):
                                  "（内部文件数未统计，目录名见未检查清单；注意叫 env 的目录也在名单里，"
                                  "项目里以目录形式存放的配置文件不会进凭据扫描）"
                                  % len(walk_st["dirs_skipped_by_name"])})
-        unchecked_dirs += walk_st["dirs_skipped_by_name"][:LIST_CAP]
+        unchecked_dirs += walk_st["dirs_skipped_by_name"]
     if lang_st["truncated"]:
         limits.append({"kind": "语言分析文件数上限", "cap": lang_st["cap"],
                        "excluded": lang_st["candidates"] - lang_st["scanned"],
@@ -530,10 +577,13 @@ def build_coverage(walk_st, lang_st, cred_st):
                 "只能写「覆盖范围内未命中」；未检查目录 %d 个。| %s"
                 % (len(limits), len(unchecked_dirs), " ; ".join(parts)))
     else:
-        decl = ("✅ 覆盖范围完整：本次遍历 %d 个文件，语言分析读 %d 个，凭据初筛读 %d 个，"
+        decl = ("✅ 工作树内适用文件覆盖范围完整（不含 Git 元数据与历史）：本次遍历 %d 个文件，语言分析读 %d 个，凭据初筛读 %d 个，"
                 "无上限触发、无读取跳过。" % (walk_st["files_seen"], lang_st["scanned"],
                                              cred_st["scanned"]))
     walk_out = {k: v for k, v in walk_st.items()}
+    for key in ("unreadable_dirs", "links_skipped", "excluded_metadata"):
+        walk_out[key] = walk_st.get(key, [])[:LIST_CAP]
+        walk_out[key + "_total"] = len(walk_st.get(key, []))
     walk_out["dirs_skipped_by_name"] = walk_st["dirs_skipped_by_name"][:LIST_CAP]
     walk_out["dirs_skipped_by_name_total"] = len(walk_st["dirs_skipped_by_name"])
     walk_out["dirs_pruned_by_depth"] = walk_st["dirs_pruned_by_depth"][:LIST_CAP]
@@ -542,7 +592,9 @@ def build_coverage(walk_st, lang_st, cred_st):
         "insufficient": insufficient,
         "declaration": decl,
         "limits_triggered": limits,
-        "unchecked_dirs": unchecked_dirs,
+        "scope": "项目工作树内可读取的普通文件，不含 Git 元数据和历史、外部路径或链接目标",
+        "unchecked_dirs": unchecked_dirs[:LIST_CAP],
+        "unchecked_dirs_truncated": len(unchecked_dirs) > LIST_CAP,
         "unchecked_dirs_total": len(unchecked_dirs),
         "walk": walk_out,
         "language_scan": lang_st,
@@ -551,14 +603,14 @@ def build_coverage(walk_st, lang_st, cred_st):
 
 
 # ---------------------------------------------------------------- 项目结构分析
-def detect_frameworks(root, files):
+def detect_frameworks(root, files, max_bytes=DEFAULT_MAX_READ_BYTES):
     found = {}
     manifest_lower = {m.lower() for m in MANIFEST_NAMES}
     for fp in files:
         name = os.path.basename(fp).lower()
         if name not in manifest_lower:
             continue
-        content = safe_read(fp, 400 * 1024)
+        content = safe_read(fp, max_bytes)
         low = content.lower()
         r = rel(root, fp)
         if name == "package.json":
@@ -566,9 +618,12 @@ def detect_frameworks(root, files):
                 data = json.loads(content or "{}")
             except json.JSONDecodeError:
                 data = {}
+            if not isinstance(data, dict):
+                continue
             deps = {}
             for section in ("dependencies", "devDependencies", "peerDependencies"):
-                deps.update(data.get(section) or {})
+                if isinstance(data.get(section), dict):
+                    deps.update(data[section])
             for fw in JS_FRAMEWORKS:
                 if fw in deps:
                     found.setdefault(fw, []).append(r)
@@ -644,6 +699,13 @@ def guess_types(frameworks, hits):
 
 
 def check_git(root):
+    # Git normally walks upwards. A subdirectory has no project-wide Git facts.
+    marker = os.path.join(root, ".git")
+    if not os.path.exists(marker) or excluded_link(marker):
+        return None
+    rc, top, _ = run_git(root, "rev-parse", "--show-toplevel")
+    if rc or not top or os.path.normcase(os.path.realpath(top)) != os.path.normcase(os.path.realpath(root)):
+        return None
     rc, head, _ = run_git(root, "rev-parse", "HEAD")
     if rc != 0:
         return None
@@ -656,6 +718,7 @@ def check_git(root):
     tracked_rc, tracked, _ = run_git(root, "ls-files", "--", "*.env")
     return {
         "is_repo": True,
+        "root_matches_project": True,
         "head": lines[0] if lines else "",
         "last_commit": {"date": lines[1] if len(lines) > 1 else "",
                         "subject": lines[2] if len(lines) > 2 else ""},
@@ -672,7 +735,7 @@ def build_profile(root, opts):
     rel_files = [rel(root, f) for f in files]
     dir_names = {os.path.dirname(r) for r in rel_files}
 
-    frameworks = detect_frameworks(root, files)
+    frameworks = detect_frameworks(root, files, opts.max_read_bytes)
     langs, hits, lang_st = language_scan(root, files, opts.max_language_files,
                                          opts.max_read_bytes)
     suspected, cred_st = credential_scan(root, files, opts.max_credential_files,
@@ -689,7 +752,7 @@ def build_profile(root, opts):
     lint_found = [r for r in rel_files if os.path.basename(r).lower() in
                   {h.lower() for h in LINT_HINTS}] + \
         ([r for r in rel_files if os.path.basename(r) == "pyproject.toml"
-          and "ruff" in safe_read(os.path.join(root, r)).lower()])
+          and "ruff" in safe_read(os.path.join(root, r), opts.max_read_bytes).lower()])
     ci_found = [r for r in rel_files if any(r.startswith(p) or r == p for p in CI_PATHS)]
     locks = [r for r in rel_files if os.path.basename(r).lower() in
              {l.lower() for l in LOCKFILE_NAMES}]
@@ -697,11 +760,14 @@ def build_profile(root, opts):
     req_total = 0
     for r in rel_files:
         if os.path.basename(r).lower().startswith("requirements"):
-            for line in safe_read(os.path.join(root, r)).splitlines():
+            for line in safe_read(os.path.join(root, r), opts.max_read_bytes).splitlines():
                 line = line.strip()
                 if line and not line.startswith(("#", "-")):
                     req_total += 1
-                    if "==" in line or "~=" in line:
+                    # Count exact version constraints only. Compatible ranges and
+                    # wildcards leave multiple possible versions.
+                    requirement = line.split("#", 1)[0].split(";", 1)[0].strip()
+                    if re.fullmatch(r"[A-Za-z0-9_.-]+(?:\[[^]]+\])?\s*===?\s*[^\s*,;]+", requirement):
                         req_locked += 1
     docker = [r for r in rel_files if os.path.basename(r) in
               ("Dockerfile", "docker-compose.yml", "docker-compose.yaml")]
@@ -734,14 +800,14 @@ def build_profile(root, opts):
                                     % (req_locked, req_total)})
     if not test_files and not tests_dirs and not test_cfg:
         red_flags.append({"flag": "no_tests", "severity": "P1",
-                          "detail": "未发现任何测试文件/目录/配置"})
+                          "detail": "当前扫描范围内未发现常见测试文件、目录或配置"})
     if not ci_found:
-        red_flags.append({"flag": "no_ci", "severity": "P2", "detail": "未发现 CI 配置"})
+        red_flags.append({"flag": "no_ci", "severity": "P2", "detail": "当前扫描范围内未发现常见 CI 配置"})
     if not docs["readme"]:
-        red_flags.append({"flag": "no_readme", "severity": "P2", "detail": "无 README"})
+        red_flags.append({"flag": "no_readme", "severity": "P2", "detail": "当前扫描范围内未发现 README"})
     if not docs["changelog"]:
         red_flags.append({"flag": "no_changelog", "severity": "P2",
-                          "detail": "无 CHANGELOG（资产型产出按用户铁律 6 需补建）"})
+                          "detail": "当前范围内未发现 CHANGELOG，请按项目发布约定核对等价记录"})
     if suspected:
         red_flags.append({"flag": "suspected_secrets", "severity": "P0",
                           "detail": "发现 %d 处疑似硬编码凭据（初筛，已脱敏），需人工逐条确认；"
@@ -805,7 +871,7 @@ def build_profile(root, opts):
             "只计数不上报（见 credential_scan.shape_rejected）——若密钥混在中文句子里且不带"
             "sk-/ghp_/AKIA 这类格式特征，本初筛会漏，必须靠成熟组件补扫；"
             "② 源码信道的无引号赋值不启用（Python/JS 里等号右侧不带引号的是变量引用不是密钥字面量）；"
-            "③ .git、node_modules 等名单目录整目录不进入，几乎必然出现在未检查清单里，"
+            "③ Git 元数据和历史不在工作树检查范围内。node_modules 等被排除的目录单列，"
             "这是覆盖声明的常态而非缺陷，历史提交里的泄露不在本脚本射程内。",
             "type_guesses 仅为启发式猜测，验收官应结合入口文件与 README 人工确认。",
         ],
@@ -832,7 +898,9 @@ def main():
     parser.add_argument("--strict-coverage", action="store_true",
                         help="覆盖范围不足时退出码 3（便于门禁接住）")
     args = parser.parse_args()
-    root = args.root
+    if any(v < 0 for k, v in vars(args).items() if k.startswith("max_")):
+        parser.error("上限必须是非负整数")
+    root = os.path.realpath(args.root)
     if not os.path.isdir(root):
         print(json.dumps({"error": "目录不存在: %s" % root}, ensure_ascii=False))
         sys.exit(2)

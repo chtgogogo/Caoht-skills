@@ -27,11 +27,12 @@ import sys
 import tempfile
 from pathlib import Path
 
-VERSION = "1.1.1"
+VERSION = "1.1.3"
 CONFIG_NAME = "intake_config.json"
 CRASH_EXIT = 70
 REQUIRED_PATH_KEYS = ("card_dir", "guide", "changelog", "version_ledger")
 VER_RE = re.compile(r"v?(\d+)\.(\d+)(?:\.(\d+))?")
+CHANGELOG_VERSION_RE = re.compile(r"^#{1,6}[ \t]+v?(\d+)\.(\d+)(?:\.(\d+))?(?=[ \t（(：:]|$)", re.M)
 LEDGER_ROW_RE = re.compile(
     r"^\|\s*v?(\d+\.\d+(?:\.\d+)?)\s*\|\s*([^|]*)\|\s*([^|]*)\|\s*([^|]*?)\s*\|\s*(claimed|seeded|released)\s*\|")
 LEDGER_HEADER = ("# 版本台账（版本号唯一写入点）\n"
@@ -255,6 +256,10 @@ def parse_ver(s):
     if not m:
         return None
     return (int(m.group(1)), int(m.group(2)), int(m.group(3) or 0))
+
+
+def latest_changelog_version(text):
+    return max((parse_ver(match.group(0)) for match in CHANGELOG_VERSION_RE.finditer(text)), default=None)
 
 
 def fmt_ver(t, prefix="v"):
@@ -782,12 +787,11 @@ def cmd_diagnose(a):
     ch_max = None
     if v.p("changelog").is_file():
         ctext, _ = read_text(v.p("changelog"))
-        cands = [parse_ver(m.group(0)) for ln in ctext.splitlines() if ln.startswith("#") for m in VER_RE.finditer(ln)]
-        cands = [c for c in cands if c]
-        ch_max = max(cands) if cands else None
+        ch_max = latest_changelog_version(ctext)
     if led.is_file():
         rows = ledger_rows(led)
-        dups = sorted({fmt_ver(t) for t, _s, _l in rows if [x for x, _a, _b in rows].count(t) > 1})
+        claimed_versions = [t for t, state, _l in rows if state == "claimed"]
+        dups = sorted({fmt_ver(t) for t in claimed_versions if claimed_versions.count(t) > 1})
         (grn if not dups else red).append("版本台账 %d 行；同号多次=%s" % (len(rows), dups or "无"))
         if ch_max and rows and ch_max > max([t for t, _s, _l in rows]):
             yel.append("CHANGELOG 最大号 %s 高于台账最大号 %s ⇒ 台账漏记，先跑 seed-ledger 补认领"
@@ -894,22 +898,20 @@ def report_type(v, rule, idx, matched):
 def cmd_seed_ledger(a):
     v = load_vault(a.vault, a.config)
     led = v.p("version_ledger")
-    rows = ledger_rows(led)
     ch = v.p("changelog")
     if not ch.is_file():
         return die("库里没有 %s，取不到现有最大号" % ch)
-    text, _ = read_text(ch)
-    cands = [parse_ver(m.group(0)) for ln in text.splitlines() if ln.startswith("#") for m in VER_RE.finditer(ln)]
-    cands = [c for c in cands if c]
-    if not cands:
-        return die("%s 里找不到形如 `## v1.2.3` 的版本标题，无从认领" % ch.name)
-    top = max(cands)
-    vid = fmt_ver(top, v.config["version_allocator"].get("prefix", "v"))
-    if rows and ledger_state(led, vid)[0] + ledger_state(led, vid)[1] and not a.force:
-        print("SKIP 台账已有 %s 的认领记录（%d 行）；要再补一行加 --force" % (vid, len(rows)))
-        return 0
     lk = make_lock(v, a, "seed-ledger")
     try:
+        text, _ = read_text(ch)
+        top = latest_changelog_version(text)
+        if top is None:
+            return die("%s 里找不到形如 ## v1.2.3 的版本标题，无从认领" % ch.name)
+        vid = fmt_ver(top, v.config["version_allocator"].get("prefix", "v"))
+        rows = ledger_rows(led)
+        if not a.force and any(version == top for version, _, _ in rows):
+            print("SKIP 台账已有 %s 的记录（%d 行）；要再补一行加 --force" % (vid, len(rows)))
+            return 0
         if not led.is_file():
             atomic_write(led, normalize_block(LEDGER_HEADER, "\n").encode("utf-8"))
         row = "| %s | %s | %s | 从 CHANGELOG 现有最大号认领（迁移播种） | seeded |" % (vid, now_stamp(), a.host)
@@ -1209,6 +1211,22 @@ def cmd_selftest(a):
         rc, out = _cap(["seed-ledger"] + base)
         T("T15", rc == 0 and "seeded" in decode_text(read_bytes(led), str(led)),
           "seed-ledger 从 CHANGELOG 现有最大号播种台账")
+        fx_seed = fresh(tmpl, keep / "seed_version_heading")
+        seed_args = ["--vault", str(fx_seed), "--journal-dir", str(jd), "--host", "selftest"]
+        seed_changelog = fx_seed / "CHANGELOG.md"
+        chtext, _ = read_text(seed_changelog)
+        atomic_write(seed_changelog, (chtext + "\n## v0.8（回收 1,238.38 MB，历史说明）\n").encode("utf-8"))
+        seed_ledger = fx_seed / "6-outputs" / "version_ledger.md"
+        atomic_write(seed_ledger, read_bytes(led))
+        T("T15a", "高于台账" not in _cap(["diagnose"] + seed_args)[1],
+          "诊断只比较版本标题开头，忽略容量数字")
+        atomic_write(seed_ledger, LEDGER_HEADER.encode("utf-8"))
+        rc_seed, _ = _cap(["seed-ledger"] + seed_args)
+        T("T15b", rc_seed == 0 and [(ver, state) for ver, state, _ in ledger_rows(seed_ledger)] == [((1, 0, 0), "seeded")],
+          "版本号只取标题开头，忽略标题正文的容量数字")
+        seeded = read_bytes(seed_ledger)
+        rc_seed_again, _ = _cap(["seed-ledger"] + seed_args)
+        T("T15c", rc_seed_again == 0 and read_bytes(seed_ledger) == seeded, "重复播种同一版本不追加记录")
 
         pl1 = sample_plan(keep, "1-资产卡/示例组-自测资产.md", title="自测资产", vault_root=fx)
         rc, out = _cap(["apply"] + base + ["--plan", pl1])

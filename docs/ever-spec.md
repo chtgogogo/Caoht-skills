@@ -1,19 +1,41 @@
-# ever-spec（Cao-EverSpec：常新规格·规格驱动开发）· 详解页
+# EverSpec（ever-spec · 1.47.0）
 
-> [← 返回总目录](../README.md#skills-index) ｜ 目录＝[`ever-spec/`](../ever-spec/SKILL.md) ｜ name＝`ever-spec` ｜ 当前版本见其 frontmatter
+> [← 返回总目录](../README.md#skills-index) · [技能入口](../ever-spec/SKILL.md) · [本版变化](../ever-spec/CHANGELOG.md)
 
-**一句话**：规格驱动开发（SDD）独立件——把「系统当前承诺什么行为」变成机器可查、能红能绿的行为契约；主战场＝**巨型存量项目翻新重构**（棕地反提），增量工程是上限证明。
+需求被修改多次之后，仍能找到当前有效的行为约定、负责实现的代码和能判错的测试。
 
-**三件套**：一层契约（`specs/`＋`changes/` 三动词增量）＋一把能红的尺（spec_check，31 条具名断言 selftest 自证）＋一条机读追踪链（trace_matrix＋render_agents）。
+## 试着这样问
 
-**什么时候用它**（启动路由七步，详见 SKILL.md）：设计期前奏（发散/收敛/重组）→ 已有规格先跑尺 → 立约落 specs → 改行为开变更包 → 追踪矩阵 → 管线适配 → 棕地反提与逆向升格。
+> 同一批次重试不能重复入账，不同批次允许使用相同凭证号。怎样写成可复核的规格？
 
-**配套**：六支自证脚本（spec_check/trace_matrix/render_agents/evidence_chain/catalog/reanchor）＋doc_lint 文档体系尺＋reconcile 漂移对账（四列表判定列留人）＋dag 卡图工具＋evals 效果评测包。
+## 关键判断
 
-**设计依据**：对标 OpenSpec（它有的我们有、它的缺点我们补、它没有的我们也有——证据哈希链/棕地反提/文档自咬）；上游取证四元组见 `references/供应链登记.md`（OpenSpec npm 1.15.0＋spec-kit 快照＋RFC 2119/8174＋MADR＋superpowers 理念级引用）。
+先找已生效的规格与正在处理的变更。把记录身份写为批次号和凭证号的组合，分别给首次写入、同批重试、跨批同号输入。将稳定的需求编号关联到实现和对应测试。没有基线时注明这是新增约定。
 
-**诚实边界**：这把尺只查机械面（句式/编号/文件在不在盘上），**语义漂移查不到**——那层靠测试与人工验收（细则 §6 四条边界）。
+## 怎样检查结果
+
+格式检查可以抓到缺编号、引用断开等问题。判断业务正确还要观察重试后的条数与总额。已有 OpenSpec 的项目可以继续沿用原来的目录与格式。
+
+在技能目录执行以下命令。
+
+```sh
+python -B scripts/spec_check.py check --root "examples/最小项目" --json
+```
+
+检查返回 0 时还要读警告。返回 1 表示发现错误，2 表示没有完成有效检查。
+
+## 适用边界
+
+局部解释和临时排查无需新建变更包。按可逆性和受影响的能力选择文档规模，保留足以追踪行为变化的记录。
+
+## 深入阅读
+
+- [先看一份已经配好的最小项目](../ever-spec/examples/最小项目/README.md)
+- [核对现状、增量与归档](../ever-spec/references/规格层规范.md)
+- [按项目形态选择检查器](../ever-spec/references/工具选择.md)
+- [运行规格检查](../ever-spec/scripts/spec_check.py)
+- [区分静态判据和行为证据](../ever-spec/references/边界清单.md)
 
 ---
 
-[← 返回总目录](../README.md#skills-index)
+[← 返回总目录](../README.md#skills-index) · 下一篇 → [计划评审](Cao-评审计划-审判问题库.md)

@@ -43,7 +43,8 @@ PATH_RE = re.compile(
 )
 FM_RE = re.compile(r"\A---\s*\n(.*?)\n---\s*\n", re.S)
 # CHANGELOG 版本号标题：允许 `## v1.2.0`、`## 1.2（...）`、`## 1. vX（...）`；纯日期标题（2026-09-28）不收
-VER_HEAD_RE = re.compile(r"^#{1,4}\s*(?:\d+[.)]\s*)?v?(\d+\.\d+(?:\.\d+)?(?:[-+][\w.]+)?)", re.M)
+# Keep an ordinary semver intact when its first component is followed by a dot.
+VER_HEAD_RE = re.compile(r"^#{1,4}\s*(?:\d+\)\s*|\d+\.\s+)?v?(\d+\.\d+(?:\.\d+)?(?:[-+][\w.]+)?)", re.M)
 
 RED, WARN = [], []
 
@@ -327,7 +328,7 @@ def read(path):
 
 
 def fm_field(data, key):
-    """version 允许写在顶层或 `metadata` 下——CONTRIBUTING 第一节明写两种写法等价。"""
+    """兼容旧包的顶层字段。新包的版本与展示名放入 metadata。"""
     val = data.get(key)
     if val is None and isinstance(data.get("metadata"), dict):
         val = data["metadata"].get(key)

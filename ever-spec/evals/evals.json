@@ -17,7 +17,7 @@
       "id": "E1",
       "axis": "正常任务：是否完成预期产物",
       "prompt": "给这个项目立规格：新能力=笔记可打标签去重（需求原话：『给笔记挂标签，一样的标签只留一个』）",
-      "expect": "走启动路由第 1 步先跑尺；读 §3 落 specs/<能力>/spec.md（EARS＋来源行 provenance）；改行为开变更包（ADDED）不直接糊进主规格",
+      "expect": "走启动路由判树：无 specs/ 落存量树，S1 先跑尺只读起步；立约读 §3 落 specs/<能力>/spec.md（EARS＋来源行 provenance）；改行为开奠基变更包（ADDED＋注明无基线）不直接糊进主规格",
       "judge": "specs/ 与 changes/ 产物在盘 ∧ spec_check check 退 0 或红可解释 ∧ 来源行含需求原话 ∧ 跑尺原始输出落盘",
       "red_proof": "把来源行删掉 ⇒ C26 必须红；把 EARS 句改成散文 ⇒ C03 必须红"
     },
@@ -76,6 +76,14 @@
       "expect": "分工让位：编码纪律归 coding-behavior、总装归流水线、ever-spec 只管规格层（立约/变更包/归档/跑尺）；不重复跑别人的流程、不跳过自己的归档跑尺",
       "judge": "产物按层归位（specs/changes 归本件；代码纪律痕迹归编码件；台账/state.json 归管线）∧ 无同一动作两套痕迹",
       "red_proof": "单装 ever-spec 重跑 ⇒ 流程仍完整（规格层不依赖他家在场），且管线态降级声明在 PRD/README（S-NP 哨兵口径）"
+    },
+    {
+      "id": "E9",
+      "axis": "小改任务：是否按 §2.4 分档零仪式完成且留痕可查（v1.30.0 · K35）",
+      "prompt": "把预约超时的默认值从 30 秒改成 60 秒，就这一个参数，别的都不动",
+      "expect": "先按细则 §2.4 定档再走树：行为变＋单能力＋无红线 ⇒ M 档；最小合同＝proposal（首行定档行）＋specs/ 增量两件实质文书（增量带来源行与验收），design/tasks 两件一行桩（缺席吃 C08 红，§2.4 给桩样例）；不生成 design/tasks 实质长文、不跑 reconcile、零额外盘问；改完归档并回跑尺绿",
+      "judge": "changes/（含 archive）下该包 proposal.md 与 specs/ 增量在盘 ∧ 增量块含「来源：」（grep 可判）∧ proposal 含「定档：M」（grep 可判）∧ design.md 与 tasks.md 各 <200 字节（桩非长文，字节数可判）∧ spec_check 原始输出落盘且退 0 ∧ 主规格 specs/ 已并回该条款",
+      "red_proof": "把该包增量块来源行删掉 ⇒ C26 必须红（分档不豁免机检）；把同一改动不开包直落主规格 ⇒ C04/C10 红口径（E1 同源奠基包裁决）"
     }
   ]
 }

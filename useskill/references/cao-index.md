@@ -1,17 +1,24 @@
-# Cao 系技能互跳索引（references）
+# 按交付物选择技能
 
-> 从 useskill SKILL.md 移入（v2.7 瘦身整改）：这张表只在导航时用得上，不占每轮调度上下文。
-> 仅 Cao 系全库在场时相对链接可点通；单装宿主 / 公开仓里是死链，属预期，不算错误。
-> 发布仓中这些目录名会被机械改成英文名（对应关系见库根 `__SKILL详细名映射表.md` 第五列）。
+表中是调用键，不假设其他技能已安装。用宿主清单核对可用性，缺少一支时独立完成能做的部分。
 
-| 场景 | 直达 |
-|---|---|
-| 治 AI 写码老毛病 | [A-Cao-编码行为准则-写码改bug审查重构](../coding-behavior/SKILL.md) |
-| 跨会话记忆 | [A-Cao-记忆纪律-跨会话存整召评分衰减升华](../memory-scoring-lifecycle/SKILL.md) |
-| 把"看开源项目"变成标准流水线 | [Cao-GitHub仓库检索提取-通用提炼有用内容](../github-repo-extract/SKILL.md) |
-| 多 AI 协作不撞车 | [Cao-多Agent团队协作文档治理-防撞车](../multi-agent-team-governance/SKILL.md) |
-| AI 家教不假装你学会了 | [Cao-贴身导师-长期陪跑逐点教学](../personal-mentor/SKILL.md) |
-| 高频工程场景五套结构化模板 | [A-Cao-资深工程师五模板-构建审查根因架构计划](../senior-engineer-playbook/SKILL.md) |
-| 同一个坑不踩第二次 | [A-Cao-踩坑日志-经验教训沉淀](../pitfall-log/SKILL.md) |
-| 从模糊想法到可交付的总装流水线 | [Cao-交付流水线-需求到交付分身编排](../delivery-pipeline/SKILL.md) |
-| 动手前把想法磨成完整设计 | 库内如有「头脑风暴／需求澄清」类技能则用之；本公开包未附带该支，没有就直接按第三节流程先把想法磨成可执行方案 |
+| 调用键 | 触发示例 | 容易误选的情形 |
+| --- | --- | --- |
+| `useskill` | 找技能或比较适用范围 | 已经确定并可直接调用 |
+| `anti-hallucination-discipline` | 核验事实、诊断或外部主张 | 只改文风 |
+| `testing-discipline` | 设计能区分结果的测试、比较收益 | 只讲业务需求 |
+| `disk-cache-discipline` | 定位缓存、规划大文件、处理迁移 | 普通文本修改 |
+| `coding-behavior` | 授权动代码或按位置评审代码 | 只解释概念 |
+| `memory-scoring-lifecycle` | 跨会话回忆、保存或作废 | 接手项目先读项目进度 |
+| `pitfall-log` | 复用反复出现的故障根因 | 首次报错还无根因 |
+| `ever-spec` | 规格与实现分歧、需求变更和追溯 | 一次性答疑 |
+| `github-repo-extract` | 研究仓库实现、评估可借鉴内容 | 推送、建分支或改 README |
+| `llmwiki-knowledge-base-intake` | 按知识库契约收录或核对知识卡 | 只检索资料 |
+| `delivery-pipeline` | 目标跨越需求、实现与交付多个阶段 | 局部修复 |
+| `enterprise-delivery-gap-audit` | 比较试点、生产或多客户交付差距 | 按已有标准签收 |
+| `multi-agent-team-governance` | 有并发编辑、决策冲突或交接丢失 | 单人单文件 |
+| `agent-failure-playbook` | 定位 Agent 循环、误调工具、交接丢失 | 普通业务函数报错 |
+| `plan-review` | 审查动工前的方案、找阻塞条件 | 签收现有成果 |
+| `personal-mentor` | 跟踪学习进度、设计迁移练习 | 单次解答 |
+| `senior-engineer-playbook` | 明确要结构化架构、根因、构建等方案 | 小改动直接做 |
+| `project-acceptance` | 用约定验证现有交付物 | 只讨论未来方案 |

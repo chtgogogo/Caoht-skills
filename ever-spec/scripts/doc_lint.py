@@ -20,7 +20,7 @@
   要么有 waiver 记录在案，两者皆无＝静默跳过红（D06）；七字段缺一红（D07）；过期未销账红（D08）；
   slug 与所在包目录不符红（D13）；已销账却无绿读数＝销空账红（D14）；有效至形状非法红（D10）。
 - 孤儿（D11 警）：非入口、非生成物、零入边且父目录零提及的文档——导航缺失点名，可选增强警级不拦人。
-- 运行读数（MUST-17）：每跑一次命令向本件 evidence/runs.log 追加一行（runs.log 第六支，细则 §6.7）；
+- 运行读数（MUST-17）：每跑一次命令向证据家（skill 库根旁 __ever-spec-evidence/，K36 外移）的 runs.log 追加一行（runs.log 第六支，细则 §6.7）；
   目标树零写入；写不进去静默跳过。环境变量 EVSPEC_RUNS_LOG 改落点（selftest 零写入纪律用）。
 - 边界（别对外吹）：只查机械面——语义上「该不该链」「术语值谁对」不判；外链（http/盘符绝对路径）与
   跨树指针不查（归供应链登记四元组）；「绿读数在案」只判记录存在，不判时间窗口语义（人工面，细则 §6.8）。
@@ -532,7 +532,7 @@ def _orphan_list(g):
 def _append_runs_log(tool, action, where, red=None, warn=None, detail=""):
     try:
         log = Path(os.environ.get("EVSPEC_RUNS_LOG") or
-                   (Path(__file__).resolve().parent.parent / "evidence" / "runs.log"))
+                   (Path(__file__).resolve().parent.parent.parent / "__ever-spec-evidence" / "runs.log"))
         log.parent.mkdir(parents=True, exist_ok=True)
         parts = [datetime.now().strftime("%Y-%m-%dT%H:%M:%S"), tool, action, where]
         if red is not None:
@@ -581,7 +581,7 @@ WAIVER_OK_TMPL = """# waiver：豁免跳过规格尺留痕（变更包 fix-a）
 
 - 变更包：fix-a
 - 日期：2026-10-20
-- 签发人：凛
+- 签发人：示例签发人
 - 原因：带已知的 C03 红提交赶演示窗口
 - 影响范围：C03 一条红；演示路径不经该模块
 - 有效至：{ttl}
@@ -716,7 +716,7 @@ def cmd_selftest(args):
 
     t11 = mk_tree()
     patch(t11 / "changes" / "archive" / "2026-10-20-fix-a" / "waiver.md",
-          "- 签发人：凛\n", "")
+          "- 签发人：示例签发人\n", "")
     r11 = reds_of(run_checks(t11))
     green("S11 红样本11/17：D07 waiver 七字段缺一", "D07" in r11, f"实际红={r11}")
 
@@ -747,7 +747,7 @@ def cmd_selftest(args):
     patch(t16 / "changes" / "archive" / "2026-10-20-fix-a" / "waiver.md",
           f"- 有效至：{ttl_ok}", "- 有效至：2026-01-01")
     patch(t16 / "changes" / "archive" / "2026-10-20-fix-a" / "waiver.md",
-          "- 销账：补绿后销账", "- 销账：补绿后销账（已销 2026-10-25 凛）")
+          "- 销账：补绿后销账", "- 销账：补绿后销账（已销 2026-10-25 示例签发人）")
     r16 = reds_of(run_checks(t16))
     green("S16 红样本16/17：D14 已销账却无绿读数（销空账）", "D14" in r16, f"实际红={r16}")
 

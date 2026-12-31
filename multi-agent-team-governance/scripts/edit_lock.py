@@ -5,7 +5,7 @@ edit_lock — 纯文件系统的真实编辑锁（写入代次校验 + 单写队
 
 为什么需要它：治理契约里的 `EDIT_LOCK: ...` 只是一段文字，谁都能写、谁都能声称自己持有，
 两个 agent 可能同时认为自己拿到了锁；超时接管后旧写者醒来还能继续写，把接管者的成果盖掉。
-本脚本把锁变成**文件系统层面的独占创建**（O_CREAT|O_EXCL，NTFS/ext4 都保证原子），
+本脚本使用进程锁串行处理协作协议的状态更新，业务文件仍须由参与者主动检查，
 并给每把锁一个**代次（generation）**：接管必然让代次 +1，旧写者手里那个代次当场作废，
 它再想写、再想续心跳、再想释放，都会被拒（退出码 6）。
 
@@ -22,7 +22,7 @@ edit_lock — 纯文件系统的真实编辑锁（写入代次校验 + 单写队
   py scripts/edit_lock.py queue     --root R [--target 设计主文档.md] [--done <件名>]   # 集成者取件/销件
 
 写共享文件的标准姿势（三选一，别混用）：
-  A. 串行写：acquire → guard → 改文件 → heartbeat（长任务每 ≤12h）→ release
+  A. 串行写：acquire → guard → 改文件 → heartbeat（在租约过半前）→ release
   B. 单写队列：不碰共享文件，只 spool 自己的草稿；由唯一的集成者 queue 取件、合并、--done 销件
      ——多窗并行改同一份文档时用 B（对应「独立工作区 + 单一集成者合并」）
   C. 只是给文档留人类可读痕迹：文字锁 EDIT_LOCK（不互斥，只作提示）
@@ -33,6 +33,9 @@ edit_lock — 纯文件系统的真实编辑锁（写入代次校验 + 单写队
 """
 
 import argparse
+import posixpath
+import uuid
+from contextlib import contextmanager
 import hashlib
 import io
 import json
@@ -100,7 +103,7 @@ def lock_path(root, target, create=False):
 
 
 def atomic_write(path, text):
-    tmp = "%s.tmp-%d" % (path, os.getpid())
+    tmp = "%s.%s.tmp" % (path, uuid.uuid4().hex)
     with io.open(tmp, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
         f.flush()
@@ -152,6 +155,42 @@ def ensure_target(args):
     return True
 
 
+@contextmanager
+def state_mutex(path):
+    """Serialize local CLI state transitions. The OS releases this lock on exit."""
+    with open(path + ".mutex", "a+b") as f:
+        f.seek(0)
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            f.seek(0)
+            if os.name == "nt":
+                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(f, fcntl.LOCK_UN)
+
+
+def next_generation(path, current=0):
+    """Reserve before publishing. An interruption can skip a number, never reuse it."""
+    counter = path + ".generation"
+    try:
+        with open(counter, encoding="ascii") as handle:
+            previous = int(handle.read())
+            if previous < 1:
+                raise ValueError("invalid generation counter")
+    except FileNotFoundError:
+        previous = 0
+    number = max(previous, current) + 1
+    atomic_write(counter, str(number))
+    return number
+
+
 def cmd_acquire(args, root):
     path = lock_path(root, args.target, create=True)
     payload = {
@@ -163,31 +202,24 @@ def cmd_acquire(args, root):
         "lease_seconds": args.lease,
         "note": args.note or "",
     }
-    try:
-        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-    except FileExistsError:
+    if os.path.lexists(path):
         rec, err = read_lock(path)
         if err is not None:
             print("[拒绝] 锁记录读不到（码 %s）：%s —— 先跑 status 看清状态，别硬写" % (err, path))
             return err
         state, age = lease_state(rec)
-        if rec.get("holder") == args.holder:
-            rec["heartbeat_at"] = now_str()
-            atomic_write(path, json.dumps(rec, ensure_ascii=False, indent=2))
-            print("[复用] %s 已在你手里（同持有者续心跳）GEN=%s" % (args.target, rec["generation"]))
-            print("TOKEN=%s@gen%s" % (args.holder, rec["generation"]))
-            return 0
         if state == "expired":
             print("[过期] %s\n锁已超时（%ds > 租约 %ss），但**不自动接手**：请显式跑 takeover，接管会推进代次，"
                   "旧写者再写必被拒。" % (describe(args.target, rec, age), int(age), rec.get("lease_seconds", DEFAULT_LEASE)))
             return 5
         print("[占用] %s\n该锁仍在有效租约内（已 %ds），按互斥规则不得并行改。" % (describe(args.target, rec, age), int(age)))
         return 1
-    os.close(fd)  # 先独占占位，再原子填内容
+    payload["generation"] = next_generation(path)
     atomic_write(path, json.dumps(payload, ensure_ascii=False, indent=2))
-    print("[拿到] %s\nholder=%s GEN=1 LEASE=%ss" % (args.target, args.holder, args.lease))
-    print("TOKEN=%s@gen1" % args.holder)
-    print("[下一步] 写文件前先跑 guard；长任务每 ≤12h 跑 heartbeat；改完跑 release")
+    print("[拿到] %s\nholder=%s GEN=%s LEASE=%ss" %
+          (args.target, args.holder, payload["generation"], args.lease))
+    print("TOKEN=%s@gen%s" % (args.holder, payload["generation"]))
+    print("[下一步] 写前检查版本并运行 guard，过半前 heartbeat，完成后 release")
     return 0
 
 
@@ -213,6 +245,9 @@ def _check_ownership(args, root, need_gen=True):
     if need_gen and args.gen is None:
         print("[用法] heartbeat/guard/release 必须带 --gen（写入代次校验的凭据就是它）")
         return None, None, 2
+    if args.command != "release" and lease_state(rec)[0] != "valid":
+        print("[过期] 当前租约已失效或缺少有效心跳，请核实后使用 takeover")
+        return None, None, 5
     return path, rec, None
 
 
@@ -235,7 +270,7 @@ def cmd_guard(args, root):
     state, age = lease_state(rec)
     if state == "expired":
         print("[租约过期] %s 已 %ds 无心跳（租约 %ss）⇒ 你现在写，别人随时可合法接管并推代代次，"
-              "写完的成果会被判作废。先 heartbeat 续租再动笔。"
+              "写完的成果会被判作废。先核实再执行 takeover。"
               % (args.target, int(age), rec.get("lease_seconds", DEFAULT_LEASE)))
         return 5
     print("[放行] %s holder=%s GEN=%s（可以动笔；改完记得 release）" % (args.target, rec["holder"], rec["generation"]))
@@ -247,47 +282,37 @@ def cmd_takeover(args, root):
     if path is None or not os.path.lexists(path):
         print("[无锁可接] %s 没有锁记录；直接 acquire 即可" % args.target)
         return 3
-    marker = path + ".takeover"
-    try:
-        fd = os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-    except FileExistsError:
-        print("[被抢先] 另一个角色正在接管 %s（接管标记已在场）⇒ 本次不动，等对方完成后再看状态。" % args.target)
+    if os.path.lexists(path + ".takeover"):
+        print("[暂停] 发现旧版本接管标记，请先核对旧写者与目标状态")
         return 7
-    try:
-        os.close(fd)
-        rec, err = read_lock(path)
-        if err is not None:
-            print("[拒绝] 读不到锁记录（码 %s）：%s" % (err, path))
-            return err
-        state, age = lease_state(rec)
-        if state != "expired" and not args.force:
-            print("[禁止接管] %s 仍在有效租约内（%ds < %ss）。超时接管只针对**过期锁**；"
-                  "要强行接管请显式加 --force（并把原因写进 --note）。"
-                  % (args.target, int(age), rec.get("lease_seconds", DEFAULT_LEASE)))
-            return 1
-        old = int(rec.get("generation", 1))
-        prev_holder = rec.get("holder")
-        prev_hb = rec.get("heartbeat_at")
-        rec["generation"] = old + 1
-        rec["holder"] = args.holder
-        rec["heartbeat_at"] = now_str()
-        rec["acquired_at"] = now_str()
-        if args.lease_given:
-            rec["lease_seconds"] = args.lease
-        rec["taken_over_from"] = prev_holder
-        rec["note"] = (args.note or "") + ("｜接管自 %s（原心跳 %s）" % (prev_holder, prev_hb))
-        atomic_write(path, json.dumps(rec, ensure_ascii=False, indent=2))
-        new_gen = int(rec.get("generation", old))
-        print("[接管成功] %s 代次 %d → %d，新 holder=%s\n"
-              "旧写者手里的 gen=%d 从现在起作废：它再跑 heartbeat/guard/release 都会退出码 6 被拒。"
-              % (args.target, old, new_gen, args.holder, old))
-        print("GEN=%d" % new_gen)
-        return 0
-    finally:
-        try:
-            os.remove(marker)
-        except OSError:
-            pass
+    rec, err = read_lock(path)
+    if err is not None:
+        print("[拒绝] 读不到锁记录（码 %s）：%s" % (err, path))
+        return err
+    state, age = lease_state(rec)
+    if state != "expired" and not args.force:
+        print("[禁止接管] %s 仍在有效租约内（%ds < %ss）。超时接管只针对**过期锁**；"
+              "要强行接管请显式加 --force（并把原因写进 --note）。"
+              % (args.target, int(age), rec.get("lease_seconds", DEFAULT_LEASE)))
+        return 1
+    old = int(rec.get("generation", 1))
+    prev_holder = rec.get("holder")
+    prev_hb = rec.get("heartbeat_at")
+    rec["generation"] = next_generation(path, old)
+    rec["holder"] = args.holder
+    rec["heartbeat_at"] = now_str()
+    rec["acquired_at"] = now_str()
+    if args.lease_given:
+        rec["lease_seconds"] = args.lease
+    rec["taken_over_from"] = prev_holder
+    rec["note"] = (args.note or "") + ("｜接管自 %s（原心跳 %s）" % (prev_holder, prev_hb))
+    atomic_write(path, json.dumps(rec, ensure_ascii=False, indent=2))
+    new_gen = int(rec.get("generation", old))
+    print("[接管成功] %s 代次 %d → %d，新 holder=%s\n"
+          "旧写者手里的 gen=%d 从现在起作废：它再跑 heartbeat/guard/release 都会退出码 6 被拒。"
+          % (args.target, old, new_gen, args.holder, old))
+    print("GEN=%d" % new_gen)
+    return 0
 
 
 def cmd_release(args, root):
@@ -295,6 +320,9 @@ def cmd_release(args, root):
     if code is not None:
         return code
     try:
+        counter = path + ".generation"
+        if not os.path.exists(counter):  # preserve an existing pre-upgrade lock
+            atomic_write(counter, str(int(rec["generation"])))
         os.remove(path)
     except OSError as e:
         print("[失败] 锁文件删不掉：%s（%s）" % (path, e))
@@ -340,7 +368,7 @@ def cmd_status(args, root):
         for slug in os.listdir(qdir):
             sp = os.path.join(qdir, slug)
             if os.path.isdir(sp):
-                items = [f for f in os.listdir(sp) if not f.endswith(".tmp")]
+                items = [f for f in os.listdir(sp) if f.endswith(".md")]
                 if items:
                     queued[slug] = len(items)
     print("\n锁 %d 把（其中过期 %d、损坏 %d）；单写队列待合并 %d 个目标 / %d 件"
@@ -365,21 +393,9 @@ def cmd_spool(args, root):
     qdir = os.path.join(store, "queue", slug_for(args.target))
     os.makedirs(qdir, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    name = "%s-%s.md" % (stamp, re.sub(r"[^\w\u4e00-\u9fff-]+", "_", args.holder)[:24])
+    label = re.sub(r"[^\w\u4e00-\u9fff-]+", "_", args.holder)[:24]
+    name = "%s-%s-%s.md" % (stamp, label, uuid.uuid4().hex)
     full = os.path.join(qdir, name)
-    seq = 0
-    while True:
-        try:
-            fd = os.open(full, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            break
-        except FileExistsError:
-            seq += 1
-            if seq > 50:
-                print("[失败] 同秒同名超过 50 次，队列命名撞死")
-                return 8
-            full = os.path.join(qdir, "%s-%s.%d.md" % (stamp, re.sub(r"[^\w\u4e00-\u9fff-]+", "_", args.holder)[:24], seq))
-    os.close(fd)  # 名字已独占占位，内容随后一次写完
-    name = os.path.basename(full)
     with io.open(args.file, "r", encoding="utf-8", errors="replace") as f:
         body = f.read()
     header = "\n".join([
@@ -389,8 +405,7 @@ def cmd_spool(args, root):
         "投递时间：%s" % now_str(),
         "原文如下：", "",
     ])
-    with io.open(full, "w", encoding="utf-8", newline="\n") as out:
-        out.write(header + body)
+    atomic_write(full, header + body)
     print("[已投递] %s → 队列件 %s" % (args.target, name))
     print("[说明] 共享文件一个字节都没动；请由**唯一的集成者**跑 queue 取件合并，避免多窗同时写。")
     return 0
@@ -405,6 +420,9 @@ def cmd_queue(args, root):
     if args.done:
         if not args.target:
             print("[用法] --done 需和 --target 一起用")
+            return 2
+        if not args.done.endswith(".md") or os.path.basename(args.done) != args.done:
+            print("[用法] --done 只能填写该目标的队列件文件名")
             return 2
         full = os.path.join(qdir, slug_for(args.target), args.done)
         if not os.path.isfile(full):
@@ -422,7 +440,7 @@ def cmd_queue(args, root):
             sp = os.path.join(qdir, slug)
             if not os.path.isdir(sp):
                 continue
-            items = sorted(f for f in os.listdir(sp) if not f.endswith(".tmp"))
+            items = sorted(f for f in os.listdir(sp) if f.endswith(".md"))
             for it in items:
                 total += 1
                 print("件 %s｜目标 slug=%s｜路径 %s" % (it, slug, os.path.join(sp, it)))
@@ -474,7 +492,27 @@ def main():
     args.lease_given = args.lease is not None
     if args.lease is None:
         args.lease = DEFAULT_LEASE
-    return CMDS[args.command](args, root)
+    if args.lease <= 0 or (args.force and (args.command != "takeover" or not args.note.strip())):
+        print("[用法] 租约必须为正数，强制接管必须指定 --note 说明原因")
+        return 2
+    if args.target is not None:
+        args.target = posixpath.normpath(args.target.strip().replace(chr(92), "/"))
+        if args.target in (".", "..") or args.target.startswith(("../", "/")) or os.path.isabs(args.target):
+            print("[用法] 目标需为项目内相对路径或统一逻辑名")
+            return 2
+    try:
+        if args.command in ("acquire", "heartbeat", "takeover", "release"):
+            path = lock_path(root, args.target, create=args.command == "acquire")
+            if path is None or (args.command != "acquire" and not os.path.exists(path)):
+                print("[无锁] 该目标没有活动记录")
+                return 3
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with state_mutex(path):
+                return CMDS[args.command](args, root)
+        return CMDS[args.command](args, root)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        print("[失败] 状态无法确认，请保留草稿并复核：%s" % exc)
+        return 8
 
 
 if __name__ == "__main__":

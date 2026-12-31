@@ -3,7 +3,7 @@
 """规格层机械校验器（spec_check）——EverSpec（常新规格）的"能红的尺"。
 
 只读不改：检查 specs/（主规格）＋ changes/（变更包）＋ PRD/工作项/状态账（有则查、无则降警）
-之间咬合得上不上，30 条具名断言 C01–C30（C15/C16 = OpenSpec 实测回流：
+之间咬合得上不上，32 条具名断言 C01–C32（C15/C16 = OpenSpec 实测回流：
 需求块场景 WHEN/THEN 成对、proposal 顶层三节锚；C17–C19 = 追踪面实测回流：
 追踪矩阵活性、现状面声称计数、状态源唯一；C20 = 阈值三件套·规格侧（⑤）：
 验收行的阈值必须带测量命令或测试引用，缺则记警；C21 = 反提件禁入规格层（⑪）：
@@ -28,16 +28,25 @@ C21 扩容（v1.12.0，K11 · MUST-14）：扫描面首纳 reverse/——推断�
 扩容非新增（原「带反提标记禁入规格层」面不动）——细则 §3.5 逆向升格四步。
 C31 锚点分级（v1.19.0，v3-K18）：锚点:v1 自标记需求块的关键定位必须为仓库内链接且目标
 在场——链接化后文件改名/删除机械必红；存量缺省 v0 不查不红（迁移三步细则 §3 锚点分级）。
+C32 TBD 负责人必填且值非占位（v1.14.0，K27 · 九问 4 存疑谁清）：带 TBD 的块必须带有效
+「负责人：」行——空/无/暂无/待定/占位符一律红，写「负责人：无」过门＝可绕过的门
+（对齐 C26 裸来源防糊弄机制）——细则 §3 TBD 约定。
 细则见 references/规格层规范.md。
 无管线模式（项目里没有 docs/pipeline/）自动降警不拦人——selftest 哨兵 S-NP 钉死（v1.3.0 起）。
+check-openspec（v1.15.0）＝OpenSpec canonical 树的方言子集尺（OS01–OS07，注册表 OS_CHECKS 与
+CHECKS 并列、编号各自只追加）：`### Requirement:`＋`#### Scenario:` 的结构面——骨架/标头形状/
+场景必备/WHEN-THEN 成对/增量标头/proposal 三节锚/增量↔主规格交叉；openspec validate --strict
+的其余面不覆盖（输出[口径]行明示跳过，交付前仍以官方 validate 为准）。32 断言 C 面与该命令
+互斥分工（house 格式走 check，canonical 格式走 check-openspec，细则 §7.1），执行路径零共用。
 本件由交付流水线同名脚本 v1.2.0 于 2026-10-27 提取，自本版起在本 skill 内独立演化
 （v1.4.0 起判据在本件追加，管线内嵌快照冻结不动）。
 
     py scripts/spec_check.py check --root <项目根> [--strict] [--json]   # --json＝stdout 单行机读 JSON（细则 §6.7）
+    py scripts/spec_check.py check-openspec --root <项目根>   # OpenSpec canonical 方言子集尺（OS01–OS07，细则 §7.1）
     py scripts/spec_check.py selftest [--tmp-root <目录>]   # 红例自证，只写临时树
 
 退出码：0 全绿（可含警）｜1 有红（--strict 时含警）｜2 根目录/用法不对
-每次 check 向本件 evidence/runs.log 追加一行运行读数（MUST-17；目标项目零写入，细则 §6.7）。
+每次 check 向证据家（skill 库根旁 __ever-spec-evidence/，K36 外移）的 runs.log 追加一行运行读数（MUST-17；目标项目零写入，细则 §6.7）。
 """
 
 import argparse
@@ -54,7 +63,7 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 
-VERSION = "1.13.0"
+VERSION = "1.17.0"
 
 CHECKS = [
     ("C01", "规格层骨架在位且主规格有需求块"),
@@ -88,16 +97,28 @@ CHECKS = [
     ("C29", "TBD 有效至过期（到期日一过还在 TBD＝赖账坐实）"),
     ("C30", "supersede 双向咬合（取代/被取代必须成对回指，双向缺一即红）"),
     ("C31", "锚点:v1 的关键定位必须为仓库内链接且目标在场（锚点分级，存量 v0 不查）"),
+    ("C32", "TBD 块必带负责人且值非占位（存疑要有主：空/无/待定/占位符＝没人认账）"),
+    ("C33", "归档副本＝终态：包内代码副本与仓库根同路径文件字节一致（无对位记警；豁免三形态须显式）"),
+    ("C34", "归档包 tasks.md 勾选闭合：未勾记号 ⇒ 警（勾选与完成证据矛盾，别带病归档）"),
 ]
 CHECK_TITLES = dict(CHECKS)
-ASSERT_FLOOR = 117   # selftest 断言分母闸：条数掉了就该红，防止有人悄悄删用例（v1.19.0 随 v3-K18 C31 锚点分级＋变异臂同升）
+ASSERT_FLOOR = 144   # selftest 断言分母闸：条数掉了就该红，防止有人悄悄删用例（v1.17.0 随 K46 F1 用例 S149–S151 同升 141→144）
 ARCHIVE_NAME = "archive"
+
+# v1.16.0（K39 · 二轮批首卡）归档保真常量：三臂 run1 事故锚＝arm2 旧版交付件照包重放复活已修缺陷
+# （展平名 groovy 当交付件）＋arm3 gl-posting 归档包 6 勾 3 未勾。扩展名表与 trace_matrix CODE_EXT
+# 对齐后加 groovy/xml（K39 卡 §二；CODE_EXT 的 .vue 一并对齐取并集）。
+ARCHIVE_COPY_EXTS = (".py", ".ts", ".tsx", ".js", ".jsx", ".vue", ".go", ".rs", ".java", ".sql", ".groovy", ".xml")   # 🔴 单占行：C33 交付副本扩展名表，S146 同源变异臂锚之一
+ARCHIVE_COPY_ON = True    # 🔴 单占一行：C33 归档副本终态一致性总开关（S146 变异臂按行首锚整行替换）
+ARCHIVE_TICK_ON = True    # 🔴 单占一行：C34 归档包勾选闭合总开关（S147 变异臂按行首锚整行替换）
+ARCHIVE_EXEMPT_PATH_RE = re.compile(r"\.before\.|(^|/)改前快照(/|$)", re.I)   # 🔴 单占一行：C33 路径类豁免（文件名 .before.／路径段 改前快照），S148 变异臂锚
+SNAPSHOT_WAIVER_RE = re.compile(r"^\s*[-*]?\s*快照豁免\s*[：:]", re.M)        # C33 声明类豁免：包 proposal 带「快照豁免：」行（与路径豁免独立，S148 反证其不受路径正则打哑影响）
 
 # ---------------------------------------------------------------- 判据正则
 
 EARS_PATTERNS = [
     ("事件驱动 When", r"^(?:当|每当)[^。]*?时\s*[，,]\s*(?:则\s*)?(?:该\s*)?(?:本\s*)?系统应"),
-    ("非期望行为 If-Then", r"^若[^。]{1,60}?则[^。]{0,60}?系统应"),
+    ("非期望行为 If-Then", r"^若[^。]{1,120}?则[^。]{0,60}?系统应"),  # v1.17.0（K46 F1）：条件子句 60→120（K37 批2 实锚：英文标识符+枚举击穿 60 配额；行为子句不动；>120 仍散文 S150）
     ("状态驱动 While", r"^(?:在|当).{0,20}?(?:状态|期间|情况下)[，,]\s*系统应"),
     ("可选功能 Where", r"^(?:若|如).{0,20}?启用.{0,20}?[，,]\s*系统应"),
     ("普适型 Ubiquitous", r"^系统应"),
@@ -130,6 +151,11 @@ def _ttl_expired(iso_date: str) -> bool:
         return datetime.strptime(iso_date, "%Y-%m-%d").date() < datetime.now().date()
     except ValueError:
         return False
+# v1.14.0（K27 · 九问 4 存疑谁清，细则 §3）：TBD 负责人必填且值非占位——C24 给到期日（多久清）、
+# C32 给主人（谁清）。负责人行缺失，或值是空/无/暂无/暂缺/待定/待补/TBD/N-A/纯标点 ⇒ 红——
+# 字段存在≠有效：写「负责人：无」就能过门＝可绕过的门（对齐 C26 裸来源防糊弄机制，负向先行断言同款）。
+# 🔴 单占一行：变异探针臂（S118）按行首锚点整行替换，拆行=探针失锚。
+OWNER_LINE = re.compile(r"^\s*[-*]?\s*负责人\s*[：:]\s*(?!(?:无|暂无|暂缺|待定|待补|TBD|N/?A)\s*[。．]?\s*$)(?=\S*\w)\S", re.I)
 # v1.11.0（K12 · MUST-15/04，细则 §3）：需求块级 supersede 双向咬合。「取代：R-x」＝本块替代了它、
 # 「被取代：R-x」＝本块被它替代——机检双向缺一即红（单边/对侧不在场/自指 ⇒ C30 红）；路径形态指针
 # 是文档级、归 doc_lint D02–D04/D16，两尺按指针值形态分工互斥（细则 §6.8）。K04 已把两前缀收进
@@ -188,6 +214,30 @@ C16_ALIASES = {
     "改哪些需求": re.compile(r"^#{1,4}\s*(?:What\s+Changes|改哪些需求|要改什么|改动清单)\s*(?:[:：]|\s|$)", re.I | re.M),
     "影响面": re.compile(r"^#{1,4}\s*(?:Impact|影响面|影响范围)\s*(?:[:：]|\s|$)", re.I | re.M),
 }
+
+# v1.15.0（OpenSpec 主导装配 · 装配契约-工作流.md 的方言适配）：check-openspec 子集尺。
+# canonical 格式（### Requirement: ＋ #### Scenario:）的结构面子集——OS_CHECKS 与 CHECKS 并列双注册表，
+# 编号各自只追加不顺延；C22/S99 三元等式只算 CHECKS（C 面），32 断言语义与执行路径零触碰。
+# 判据子集明示跳过的其余面（标题语义唯一性/purpose 与 tasks 细则/场景语义完整性等）归官方
+# openspec validate（细则 §7.1）；house 格式（#### R-x | 标题）走 check，两把尺互斥分工。
+# 🔴 四条正则各占一行：变异臂（S138/S139）按行首锚点整行替换，拆行=探针失锚。
+OS_CHECKS = [
+    ("OS01", "openspec 骨架在位且有 Requirement 块"),
+    ("OS02", "Requirement 标头形状合法（### Requirement: 标题）"),
+    ("OS03", "每个 Requirement 至少一个 Scenario"),
+    ("OS04", "场景 bullet 粗体 WHEN/THEN 成对且无散文混入"),
+    ("OS05", "变更包三件（proposal 在场＋增量文件带 ADDED|MODIFIED|REMOVED Requirements 标头）"),
+    ("OS06", "proposal 三节锚齐（Why/What Changes/Impact；缺节记警）"),
+    ("OS07", "增量↔主规格交叉（ADDED 标题不得已在主规格；MODIFIED/REMOVED 必须在）"),
+]
+OS_CHECK_TITLES = dict(OS_CHECKS)
+OS_SUBSET_NOTE = ("本尺＝OpenSpec 方言子集（OS01–OS07）；openspec validate --strict 的其余面"
+                  "（需求标题语义唯一性/purpose 与 tasks 细则/场景语义完整性等）不覆盖，"
+                  "交付前仍以官方 validate 为准（细则 §7.1）")
+OS_REQ_HEAD = re.compile(r"^#{3,4}\s+Requirement\s*[:：]\s*(\S.*?)\s*$", re.I)
+OS_SCEN_HEAD = re.compile(r"^#{3,5}\s+Scenario\s*[:：]\s*(\S.*?)\s*$", re.I)
+OS_SCEN_BULLET = re.compile(r"^\s*[-*]\s*\*\*((?:when|then|and|but))\*\*", re.I)
+OS_REQ_WORDISH = re.compile(r"^#{2,5}\s+Requirement\b", re.I)
 
 
 def read_text(p: Path) -> str:
@@ -277,6 +327,44 @@ def delta_sections(text):
     for k in ("ADDED", "MODIFIED", "REMOVED"):
         out.setdefault(k, ("", 0))
     return out
+
+
+def os_partition_scenarios(lines, nos):
+    """OpenSpec Requirement 块体 → (场景段列表)。场景标头＝`#### Scenario: <名>`（真源＝OS_SCEN_HEAD，与 house 的 partition_scenarios 分持）。"""
+    scens, cur = [], None
+    for no, ln in zip(nos, lines):
+        m = OS_SCEN_HEAD.match(ln)
+        if m:
+            if cur:
+                scens.append(cur)
+            cur = {"title": m.group(1).strip(), "lines": [], "nos": []}
+        elif cur is not None:
+            cur["lines"].append(ln)
+            cur["nos"].append(no)
+    if cur:
+        scens.append(cur)
+    return scens
+
+
+def parse_os_blocks(md_path, text, base_line=0):
+    """OpenSpec canonical 文本 → Requirement 块列表（`### Requirement: 标题`；形状不合法的标头不进块——形状红归 OS02 逐行扫）。"""
+    lines = text.splitlines()
+    blocks, cur = [], None
+    for i, line in enumerate(lines, 1):
+        m = OS_REQ_HEAD.match(line)
+        if m:
+            if cur:
+                blocks.append(cur)
+            cur = {"title": m.group(1).strip(), "lines": [], "nos": [],
+                   "start": base_line + i, "file": md_path}
+        elif cur is not None:
+            cur["lines"].append(line)
+            cur["nos"].append(base_line + i)
+    if cur:
+        blocks.append(cur)
+    for b in blocks:
+        b["scenarios"] = os_partition_scenarios(b["lines"], b["nos"])
+    return blocks
 
 
 def task_items(text):
@@ -796,6 +884,17 @@ def run_checks(root: Path, rep=None):
                     f"{b['id']} 的 TBD 有效至「{m29.group(1)}」已过期——到期日一过还在 TBD＝赖账坐实，"
                     f"补内容或销账（细则 §3 TBD 约定）")
 
+    # C32 TBD 负责人必填且值非占位（v1.14.0，K27 · 九问 4 存疑谁清）：TBD 是存疑标记——C24 给了
+    # 到期日（多久清），C32 给主人（谁清）。带 TBD 的块没有有效「负责人：」行 ⇒ 红——缺失与糊弄
+    # 同罪：值是空/无/暂无/待定/占位符，字段在场也没人认账（对齐 C26 裸来源机制，S115/S116 钉）。
+    for b in spec_blocks + [d for d in delta_blocks if d["kind"] in ("ADDED", "MODIFIED")]:
+        if not TBD_MARK.search(b["body"]):
+            continue
+        if not any(OWNER_LINE.match(ln) for ln in b["lines"]):
+            rep.red("C32", f"{rel(root, b['file'])}:{b['start']}",
+                    f"{b['id']} 含 TBD 占位但没有有效的「负责人：」行"
+                    f"——存疑要有主：行缺失或值是空/无/待定/占位符＝没人认账（细则 §3 TBD 约定）")
+
     # C30 supersede 双向咬合（v1.11.0，K12 · MUST-15/04）：需求块级「取代：R-x」/「被取代：R-x」是
     # 需求号指针（路径形态归 doc_lint，细则 §6.8 分工）。双向缺一即红——写单边、对侧块不在场、
     # 对侧不回指、自指都翻红：单边声明＝历史版本失联，接手窗口溯因时找不到对侧。
@@ -1005,6 +1104,68 @@ def run_checks(root: Path, rep=None):
                         f"编号冻结区间写到 C{mr.group(1)}，实测最大编号 C{doc_max:02d}"
                         f"——冻结口径过期（只追加不顺延，上限跟着 CHECKS 走）")
 
+    # C33 归档件终态一致性（v1.16.0，K39 · 三臂 run1 事故 A）：变更包内出现代码文件＝交付副本——
+    # 副本与仓库根同路径文件字节不一致 ⇒ 红「照包重放会复活已修缺陷」（arm2 实锤：修复前旧版 groovy
+    # 当交付件归档，评分档:84）；仓库根无同路径对位 ⇒ 警（孤儿副本/展平名，arm2 archive/renovation/
+    # 下划线展平形态在此被警级兜住）；字节一致 ⇒ 零输出（合法交付快照）。豁免显式三形态（禁隐式）：
+    # 文件名 .before.／路径段 改前快照／包 proposal「快照豁免：」声明行。🔴 声明行豁免是文件级点名
+    # （行首 token＝被豁免的包内相对路径）——包级「一行放走全包」＝审卡表 3 点名的万能逃逸口，禁。
+    # 纯 md 包零扫描零输出（存量项目零冲击）；活包与归档包同查（交付副本在活包同样会照包重放）。
+    def _waiver_paths(pp):
+        """proposal 里「快照豁免：」声明行 → [被豁免的包内相对路径 token]。"""
+        out = []
+        if pp.is_file():
+            for ln in read_text(pp).splitlines():
+                mw = SNAPSHOT_WAIVER_RE.match(ln)
+                if mw:
+                    tok = ln[mw.end():].strip().split()
+                    if tok:
+                        out.append(tok[0])
+        return out
+
+    def _waiver_hit(pr, tokens):
+        return any(t and (t == pr or t in pr or pr.endswith(t) or Path(pr).name == Path(t).name)
+                   for t in tokens)
+
+    if ARCHIVE_COPY_ON:
+        arch_root = c.changes_dir / ARCHIVE_NAME
+        pkg_roots = list(c.change_dirs)
+        if arch_root.is_dir():
+            pkg_roots += [d for d in sorted(arch_root.iterdir()) if d.is_dir()]
+        for pkg in pkg_roots:
+            pp = pkg / "proposal.md"
+            wv = _waiver_paths(pp)
+            for f in sorted(pkg.rglob("*")):
+                if not f.is_file() or f.suffix.lower() not in ARCHIVE_COPY_EXTS:
+                    continue
+                pr = f.relative_to(pkg).as_posix()
+                if ARCHIVE_EXEMPT_PATH_RE.search(pr) or _waiver_hit(pr, wv):
+                    continue
+                twin = root / pr
+                if not twin.is_file():
+                    rep.warn("C33", rel(root, f),
+                             "包内代码副本在仓库根无同路径对位（孤儿副本或展平名——终态在哪要指得出来，别让包里这份冒充终态）")
+                elif twin.read_bytes() != f.read_bytes():
+                    rep.red("C33", rel(root, f),
+                            "归档副本≠终态：与仓库根同路径文件字节不一致——照包重放会复活已修缺陷（重出终态版入包，或按豁免三形态显式声明改前快照）")
+
+    # C34 归档包勾选闭合（v1.16.0，K39 · 三臂 run1 事故 B）：包已归档＝已完成，tasks.md 里还留着
+    # 未勾记号 ⇒ 警「勾选与完成证据矛盾」（arm3 实锤：6 勾 3 未勾照归）。活包不查（C07/C09 管活包
+    # 闭环）；归档五步不加第 6 步——「勾选×证据交叉自检」并进记账步语义（细则 §5），零输出型＝
+    # 全勾归档，存量项目零冲击。
+    if ARCHIVE_TICK_ON:
+        arch_root = c.changes_dir / ARCHIVE_NAME
+        if arch_root.is_dir():
+            for tp in sorted(arch_root.rglob("tasks.md")):
+                n_unticked = 0
+                for line in read_text(tp).splitlines():
+                    m_task = TASK_LINE.match(line)
+                    if m_task and not m_task.group(1).strip():
+                        n_unticked += 1
+                if n_unticked:
+                    rep.warn("C34", rel(root, tp),
+                             f"归档包勾选未闭合（{n_unticked} 项）——已完成证据与任务单矛盾（补勾，或行内注明暂缓缘由再归档）")
+
     # v1.7.0（K02 · MUST-17）：本次运行读数落 runs.log（目标项目零写入；退 2 的"没查"不经过这里）。
     # 🔴 红警口径＝按条数（与人读汇总/--json 同源），不是去重后的断言码数——同一断言多条红警都算数（S65b 钉）。
     if RUNSLOG_ON:
@@ -1016,8 +1177,8 @@ def run_checks(root: Path, rep=None):
 
 # ---------------------------------------------------------------- 命令
 
-# v1.7.0（K02 · MUST-17 运行读数）：每跑一次 check 就向本件 evidence/runs.log 追加一行读数——
-# 目标项目零写入（「只读不改」承诺不变），读数只落本件自己的 evidence/；写不进去（只读盘等）
+# v1.7.0（K02 · MUST-17 运行读数）：每跑一次 check 就向证据家（skill 库根旁 __ever-spec-evidence/，K36 外移）的 runs.log 追加一行读数——
+# 目标项目零写入（「只读不改」承诺不变），读数只落证据家目录；写不进去（只读盘等）
 # 静默跳过——读数尽力而为，绝不影响主流程退出码。环境变量 EVSPEC_RUNS_LOG 改落点
 # （selftest 用它把读数重定向进临时树，S26 零写入同款纪律）。行格式单源＝细则 §6.7。
 RUNSLOG_ON = True   # 🔴 单占一行：变异探针臂（S66）按行首锚点整行替换，拆行=探针失锚。
@@ -1026,7 +1187,7 @@ RUNSLOG_ON = True   # 🔴 单占一行：变异探针臂（S66）按行首锚�
 def _append_runs_log(tool, action, where, red=None, warn=None, detail=""):
     try:
         log = Path(os.environ.get("EVSPEC_RUNS_LOG") or
-                   (Path(__file__).resolve().parent.parent / "evidence" / "runs.log"))
+                   (Path(__file__).resolve().parent.parent.parent / "__ever-spec-evidence" / "runs.log"))
         log.parent.mkdir(parents=True, exist_ok=True)
         parts = [datetime.now().strftime("%Y-%m-%dT%H:%M:%S"), tool, action, where]
         if red is not None:
@@ -1073,6 +1234,146 @@ def cmd_check(args):
     if reds or (args.strict and warns):
         return 1
     return 0
+
+
+# ---------------------------------------------------------------- OpenSpec 方言子集尺（check-openspec，v1.15.0）
+
+def run_openspec_checks(root: Path, rep=None):
+    """OpenSpec canonical 树的方言子集尺（OS01–OS07；与 32 断言 C 面互斥分工，细则 §7.1）。"""
+    rep = rep or Report()
+    os_dir = root / "openspec"
+    if not os_dir.is_dir():
+        rep.red("OS01", "openspec/", "openspec/ 目录不存在——本命令只查 OpenSpec canonical 树"
+                "（house 格式请走 check，两把尺互斥分工，细则 §7.1）")
+        return rep
+    specs_dir = os_dir / "specs"
+    spec_files = sorted(specs_dir.rglob("*.md")) if specs_dir.is_dir() else []
+    changes_dir = os_dir / "changes"
+    change_dirs = sorted(d for d in (changes_dir.iterdir() if changes_dir.is_dir() else [])
+                         if d.is_dir() and d.name.lower() != ARCHIVE_NAME)
+    if not spec_files and not change_dirs:
+        rep.red("OS01", "openspec/", "openspec/ 下没有 specs/ 或 changes/ 内容（空骨架）")
+        return rep
+
+    spec_blocks = []
+    for f in spec_files:
+        spec_blocks.extend(parse_os_blocks(f, read_text(f)))
+
+    # OS01 骨架（changes 非空而主规格缺席＝奠基包前的合法中间态，不红——契约 §一 奠基包口径）
+    if spec_files and not spec_blocks:
+        rep.red("OS01", rel(root, specs_dir), "openspec/specs 里没有一条 `### Requirement:` 块")
+
+    # OS02 标头形状：canonical md 全量逐行（主规格＋增量），带 Requirement 词的标头必须吃 OS_REQ_HEAD
+    inc_map = {}
+    canon_files = list(spec_files)
+    for cd in change_dirs:
+        incs = sorted((cd / "specs").rglob("*.md")) if (cd / "specs").is_dir() else []
+        inc_map[cd.name] = incs
+        canon_files.extend(incs)
+    for f in canon_files:
+        for i, ln in enumerate(read_text(f).splitlines(), 1):
+            if OS_REQ_WORDISH.match(ln) and not OS_REQ_HEAD.match(ln):
+                rep.red("OS02", f"{rel(root, f)}:{i}",
+                        f"Requirement 标头形状不合法（要 `### Requirement: 标题`）：{ln.strip()[:44]}")
+
+    # 增量切段（复用 house 的 delta_sections——增量标头形状与 OpenSpec 同构，细则 §4 三口径同源）
+    added_blocks, mod_blocks, removed_blocks = [], [], []
+    for cd in change_dirs:
+        for f in inc_map[cd.name]:
+            secs = delta_sections(read_text(f))
+            added_blocks += parse_os_blocks(f, secs["ADDED"][0], base_line=secs["ADDED"][1])
+            mod_blocks += parse_os_blocks(f, secs["MODIFIED"][0], base_line=secs["MODIFIED"][1])
+            removed_blocks += parse_os_blocks(f, secs["REMOVED"][0], base_line=secs["REMOVED"][1])
+
+    # OS03/OS04：主规格＋增量 ADDED/MODIFIED 块（REMOVED 只列标题不写场景，OpenSpec 同款）
+    for b in spec_blocks + added_blocks + mod_blocks:
+        where03 = f"{rel(root, b['file'])}:{b['start']}"
+        if not b["scenarios"]:
+            rep.red("OS03", where03,
+                    f"Requirement「{b['title'][:24]}」没有 Scenario"
+                    f"（OpenSpec strict 同款：至少一个 `#### Scenario:`）")
+        for sc in b["scenarios"]:
+            kinds = set()
+            for no, ln in zip(sc["nos"], sc["lines"]):
+                s = ln.strip()
+                if not s:
+                    continue
+                mb = OS_SCEN_BULLET.match(s)
+                if mb:
+                    kinds.add(mb.group(1).lower())
+                else:
+                    rep.red("OS04", f"{rel(root, b['file'])}:{no}",
+                            f"场景「{sc['title'][:20]}」混入非粗体关键字行：{s[:32]}"
+                            f"（场景内 bullet 只准 **WHEN**/**AND**/**THEN**/**BUT**）")
+            if sc["nos"] and not {"when", "then"} <= kinds:
+                rep.red("OS04", f"{rel(root, b['file'])}:{sc['nos'][0]}",
+                        f"场景「{sc['title'][:20]}」WHEN/THEN 不成对（只有 {sorted(kinds)}）"
+                        f"——粗体 **WHEN**/**THEN** 各至少一条")
+
+    # OS05 变更包三件：proposal 在场＋增量文件必带合法 delta 标头（写成别的形态＝静默漏检）
+    for cd in change_dirs:
+        if not (cd / "proposal.md").is_file():
+            rep.red("OS05", rel(root, cd), "变更包缺 proposal.md（OpenSpec 变更三件：proposal/tasks/specs 增量）")
+        incs = inc_map[cd.name]
+        if not incs:
+            rep.red("OS05", rel(root, cd), "变更包没有 specs/ 增量文件")
+        for f in incs:
+            # 🔴 逐行 match（与 delta_sections 同款）——DELTA_HEAD 无 re.M，search 全文时 ^ 只锚串首
+            # 且 \s*$ 吞换行回溯失败（v1.38.0 后绿 v1 实测假红根因，probe_os05 抓出）
+            if not any(DELTA_HEAD.match(ln.strip()) for ln in read_text(f).splitlines()):
+                rep.red("OS05", rel(root, f),
+                        "增量文件没有 ADDED|MODIFIED|REMOVED Requirements 标头"
+                        "（写成别的形态＝整段静默漏检，细则 §4 三口径）")
+
+    # OS06 proposal 三节锚（与 C16 同源同款：Why/What Changes/Impact＋中文同义；缺节记警不记红）
+    for cd in change_dirs:
+        pp = cd / "proposal.md"
+        if not pp.is_file():
+            continue
+        missing = [name for name, rx in C16_ALIASES.items() if not rx.search(read_text(pp))]
+        if missing:
+            rep.warn("OS06", rel(root, cd),
+                     f"proposal 顶层缺 {'、'.join(missing)} 节（OpenSpec 三节锚：Why/What Changes/Impact）")
+
+    # OS07 增量↔主规格交叉（标题全等比对；对标 OpenSpec delta schema 的 existence 面）
+    spec_titles = {b["title"] for b in spec_blocks}
+    for b in added_blocks:
+        if b["title"] in spec_titles:
+            rep.red("OS07", f"{rel(root, b['file'])}:{b['start']}",
+                    f"ADDED 的「{b['title'][:24]}」已在主规格——要改就用 MODIFIED")
+    for b in mod_blocks + removed_blocks:
+        if b["title"] not in spec_titles:
+            rep.red("OS07", f"{rel(root, b['file'])}:{b['start']}",
+                    f"{b['title'][:24]!r} 不在主规格却出现在 MODIFIED/REMOVED 增量——改了不存在的承诺")
+
+    # 运行读数（runs.log 第六支同款口径：目标树零写入，读数落证据家）
+    if RUNSLOG_ON:
+        _append_runs_log("spec_check", "check-openspec", f"root={root}",
+                         red=sum(1 for i in rep.items if i[1] == "红"),
+                         warn=sum(1 for i in rep.items if i[1] == "警"),
+                         detail="方言子集")
+    return rep
+
+
+def cmd_check_openspec(args):
+    root = Path(args.root).resolve()
+    if not root.is_dir():
+        print(f"[根目录不对] {root} 不存在或不是目录 ⇒ 退 2")
+        return 2
+    rep = run_openspec_checks(root)
+    reds = [i for i in rep.items if i[1] == "红"]
+    warns = [i for i in rep.items if i[1] == "警"]
+    print(f"[spec_check check-openspec v{VERSION}] root={root}")
+    for code, level, where, msg in rep.items:
+        print(f"[{level}] {code} {OS_CHECK_TITLES[code]}｜{where}｜{msg}")
+    if not rep.items:
+        print(f"[全绿] OS 子集 {len(OS_CHECKS)} 条判据零红零警")
+    print(f"[汇总] 红 {len(reds)}｜警 {len(warns)}｜翻红判据 {len({i[0] for i in reds})}/{len(OS_CHECKS)}")
+    print(f"[口径] {OS_SUBSET_NOTE}")
+    if RUNSLOG_ON:
+        _append_runs_log("spec_check", "check-openspec", f"root={root}",
+                         red=len(reds), warn=len(warns), detail="方言子集")
+    return 1 if reds else 0
 
 
 # ---------------------------------------------------------------- 夹具（selftest 用的最小合法项目）
@@ -1199,6 +1500,57 @@ GOOD_DELTA = """# 增量 booking
 ### R-1
 """
 
+# —— OpenSpec canonical 夹具（check-openspec 用例，v1.15.0）：### Requirement: ＋ #### Scenario:
+OS_SPEC = """# booking 规格
+
+### Requirement: 已开始会议不得取消
+
+若预约的开始时刻早于当前时刻，则系统应拒绝该预约的取消请求。
+
+#### Scenario: 对已开始的会议提交取消
+
+- **WHEN** 对开始时刻早于当前时刻的预约提交取消
+- **THEN** 返回 400 并说明"会议已开始"
+
+### Requirement: 取消后时间段释放
+
+当一次预约被取消时，系统应将该时间段对后续预约重新开放。
+
+#### Scenario: 取消后重开时段
+
+- **WHEN** 取消一条 09:00-10:00 的预约
+- **THEN** 对同一会议室同一时段的新预约应成功
+"""
+
+OS_PROPOSAL = """# 提案 add-overflow
+
+## Why
+高峰时段取消后时段未释放，需要立约。
+
+## What Changes
+- 取消预约时释放该时段。
+
+## Impact
+- specs/booking 的「取消后时间段释放」行为。
+"""
+
+OS_TASKS = """# 任务清单 add-overflow
+
+- [x] 1. 实现取消后时段释放
+"""
+
+OS_DELTA = """## ADDED Requirements
+
+### Requirement: 取消后释放时段
+
+当一次预约被取消时，系统应将该时间段对后续预约重新开放。
+
+#### Scenario: 取消后重开时段
+
+- **WHEN** 取消一条 09:00-10:00 的预约
+- **THEN** 对同一会议室同一时段的新预约应成功
+"""
+
 
 def cmd_selftest(args):
     """造合法树 → 全绿；再逐条做坏 → 每条只准点名的那根断言翻红；最后证明判据不是恒真。"""
@@ -1245,7 +1597,10 @@ def cmd_selftest(args):
         return root / "specs" / "booking" / "spec.md"
 
     def patch(path, old, new):
-        path.write_text(read_text(path).replace(old, new), encoding="utf-8")
+        text = read_text(path)
+        if old not in text:
+            raise AssertionError(f"patch 目标串不在盘上（夹具失配，禁静默空转）：{old[:40]!r}")
+        path.write_text(text.replace(old, new), encoding="utf-8")
 
     def case(desc, expect, mutate):
         """做一次坏 → 点名的那根断言必须红（其余跟着红＝诚实涟漪，不算失败）。
@@ -1265,7 +1620,9 @@ def cmd_selftest(args):
     # 实现被打坏，点名现象必须翻面；原样对照臂就是对应的 S 用例本身。补丁只进内存，源文件零写入（S26 兜底）。
     _src_self = read_text(Path(__file__).resolve())
 
-    def run_mutant(anchor_prefix, replacement, tree):
+    def run_mutant(anchor_prefix, replacement, tree, entry="run_checks"):
+        # entry param added in v1.15.0: mutant reload runs g[entry](tree);
+        # existing 9 callers keep byte-identical behavior (default run_checks).
         hits = [l for l in _src_self.splitlines() if l.startswith(anchor_prefix)]
         if not hits:
             return None
@@ -1274,7 +1631,7 @@ def cmd_selftest(args):
             exec(compile(_src_self.replace(hits[0], replacement), "<spec_mutant>", "exec"), g)
         except Exception:
             return None
-        return g["run_checks"](tree)
+        return g[entry](tree)
 
     # —— 地基：合法树必须全绿，否则后面全是假绿
     good = mk_tree()
@@ -1797,9 +2154,9 @@ def cmd_selftest(args):
 
     st_tbd_ok = mk_tree()
     patch(spec_of(st_tbd_ok), "- 验收：卡B3 tests/test_cancel.py",
-          "- 验收：卡B3 tests/test_cancel.py\n- 备注：取消后的时段释放策略 TBD\n- 有效至：2027-01-31")
+          "- 验收：卡B3 tests/test_cancel.py\n- 备注：取消后的时段释放策略 TBD\n- 有效至：2027-01-31\n- 负责人：张三")
     repS70 = run_checks(st_tbd_ok)
-    green("S70 C24 哨兵：TBD 带有效至不红（到期判红归收口断言，本版只管形状）",
+    green("S70 C24 哨兵：TBD 带有效至不红（到期判红归收口断言，本版只管形状；K27 起夹具补负责人＝C32 合法块）",
           not repS70.red_codes(),
           f"红={sorted(repS70.red_codes())}")
 
@@ -1948,7 +2305,7 @@ def cmd_selftest(args):
     # C24 管形状（有没有有效至行）、C29 管时效（日期过没过）——到期日一过还在 TBD＝赖账坐实。
     st_tbd_exp = mk_tree()
     patch(spec_of(st_tbd_exp), "- 验收：卡B3 tests/test_cancel.py",
-          "- 验收：卡B3 tests/test_cancel.py\n- 备注：取消后的时段释放策略 TBD\n- 有效至：2020-01-01")
+          "- 验收：卡B3 tests/test_cancel.py\n- 备注：取消后的时段释放策略 TBD\n- 有效至：2020-01-01\n- 负责人：张三")
     repS89 = run_checks(st_tbd_exp)
     green("S89 C29 TBD 有效至已过期 ⇒ 红（到期日一过还在 TBD＝赖账坐实；C24 只管形状不重复咬）",
           "C29" in repS89.red_codes() and "C24" not in repS89.red_codes(),
@@ -1965,11 +2322,54 @@ def cmd_selftest(args):
 
     st_tbd_bad = mk_tree()
     patch(spec_of(st_tbd_bad), "- 验收：卡B3 tests/test_cancel.py",
-          "- 验收：卡B3 tests/test_cancel.py\n- 备注：取消后的时段释放策略 TBD\n- 有效至：2027-13-45")
+          "- 验收：卡B3 tests/test_cancel.py\n- 备注：取消后的时段释放策略 TBD\n- 有效至：2027-13-45\n- 负责人：张三")
     repS92 = run_checks(st_tbd_bad)
     green("S92 C29 哨兵：有效至形状过但日期值非法 ⇒ 不红不炸（收口断言不越权，值合法性后续只追加）",
           "C29" not in repS92.red_codes(),
           f"红={sorted(repS92.red_codes())}")
+
+    # —— v1.14.0（K27 · 九问 4 存疑谁清）S114~S118：C32 TBD 负责人必填且值非占位。
+    # TBD 是存疑标记：C24 给到期日（多久清）、C29 管到期（过期没清）、C32 给主人（谁清）——
+    # 字段存在≠有效：空/无/暂无/待定/占位符一律红（对齐 C26 裸来源防糊弄机制，细则 §3 TBD 约定）。
+    st114 = mk_tree()
+    patch(spec_of(st114), "- 验收：卡B3 tests/test_cancel.py",
+          "- 验收：卡B3 tests/test_cancel.py\n- 备注：取消后的时段释放策略 TBD\n- 有效至：2027-01-31")
+    rep114 = run_checks(st114)
+    green("S114 C32 TBD 块缺「负责人：」行 ⇒ 红（存疑要有主：没主人＝没人认账）",
+          "C32" in rep114.red_codes(),
+          f"红={sorted(rep114.red_codes())}")
+
+    st115 = mk_tree()
+    patch(spec_of(st115), "- 验收：卡B3 tests/test_cancel.py",
+          "- 验收：卡B3 tests/test_cancel.py\n- 备注：取消后的时段释放策略 TBD\n- 有效至：2027-01-31\n- 负责人：无")
+    rep115 = run_checks(st115)
+    green("S115 C32 糊弄面：负责人写「无」⇒ 红（字段存在≠有效，对齐 C26 裸来源机制）",
+          "C32" in rep115.red_codes(),
+          f"红={sorted(rep115.red_codes())}")
+
+    st116a = mk_tree()
+    patch(spec_of(st116a), "- 验收：卡B3 tests/test_cancel.py",
+          "- 验收：卡B3 tests/test_cancel.py\n- 备注：取消后的时段释放策略 TBD\n- 有效至：2027-01-31\n- 负责人：待定")
+    st116b = mk_tree()
+    patch(spec_of(st116b), "- 验收：卡B3 tests/test_cancel.py",
+          "- 验收：卡B3 tests/test_cancel.py\n- 备注：取消后的时段释放策略 TBD\n- 有效至：2027-01-31\n- 负责人：——")
+    rep116a = run_checks(st116a)
+    rep116b = run_checks(st116b)
+    green("S116 C32 糊弄面：负责人「待定」／纯标点「——」占位 ⇒ 红（占位符不许过门）",
+          "C32" in rep116a.red_codes() and "C32" in rep116b.red_codes(),
+          f"待定红={sorted(rep116a.red_codes())} 纯标点红={sorted(rep116b.red_codes())}")
+
+    green("S117 C32 哨兵：TBD 三件齐（备注＋有效至＋负责人：张三）⇒ 零红（合法姓名不误伤，复用 S70 树）",
+          "C32" not in repS70.red_codes(),
+          f"红={sorted(repS70.red_codes())}")
+
+    m114 = mk_tree()
+    patch(spec_of(m114), "- 验收：卡B3 tests/test_cancel.py",
+          "- 验收：卡B3 tests/test_cancel.py\n- 备注：取消后的时段释放策略 TBD\n- 有效至：2027-01-31\n- 负责人：张三")
+    mr114 = run_mutant("OWNER_LINE = ", 'OWNER_LINE = re.compile(r"(?!)")', m114)
+    green("S118 变异臂：OWNER_LINE 打哑 ⇒ S117 哨兵翻红（负责人识别面被钉住：认不出＝全当没主）",
+          mr114 is not None and "C32" in mr114.red_codes(),
+          f"变异后红={sorted(mr114.red_codes()) if mr114 else 'None'}")
 
     # —— v1.11.0（K12 · MUST-15/04）S93~S99：supersede 双向咬合（C30）＋两变异臂＋C22 三元等式钉。
     # 双向缺一即红：块写「取代：R-x」⇒ 对侧块在场且带「被取代：R-<本块>」回指，反向同理；单边、
@@ -2030,6 +2430,95 @@ def cmd_selftest(args):
           len(rule_rows) == len(CHECKS),
           f"表行={len(rule_rows)} CHECKS={len(CHECKS)}")
 
+    # —— v1.15.0（OpenSpec 主导装配 · 装配契约方言适配）S130–S139：check-openspec 子集尺。
+    # OS_CHECKS 与 CHECKS 并列双注册表（C22/S99 只算 C 面）；32 断言 C 面零触碰——本区全部走
+    # run_openspec_checks/cmd_check_openspec，与 house 格式互斥分工（细则 §7.1）。
+    def mk_os_tree():
+        seq[0] += 1
+        root = tmp_root / f"os{seq[0]}"
+        (root / "openspec" / "specs" / "booking").mkdir(parents=True)
+        (root / "openspec" / "changes" / "add-overflow" / "specs" / "booking").mkdir(parents=True)
+        (root / "openspec" / "specs" / "booking" / "spec.md").write_text(OS_SPEC, encoding="utf-8")
+        cd_os = root / "openspec" / "changes" / "add-overflow"
+        (cd_os / "proposal.md").write_text(OS_PROPOSAL, encoding="utf-8")
+        (cd_os / "tasks.md").write_text(OS_TASKS, encoding="utf-8")
+        (cd_os / "specs" / "booking" / "spec.md").write_text(OS_DELTA, encoding="utf-8")
+        return root
+
+    def os_spec_of(root):
+        return root / "openspec" / "specs" / "booking" / "spec.md"
+
+    def os_delta_of(root):
+        return root / "openspec" / "changes" / "add-overflow" / "specs" / "booking" / "spec.md"
+
+    def os_case(desc, expect, mutate):
+        root = mk_os_tree()
+        mutate(root)
+        rep_os = run_openspec_checks(root)
+        reds_os = rep_os.red_codes()
+        results.append((desc, expect in reds_os, f"期望红=[{expect}] 实际红={sorted(reds_os)}"))
+
+    os_good = mk_os_tree()
+    rep_os0 = run_openspec_checks(os_good)
+    green("S130 OS 地基绿：合法 canonical 树零红零警", not rep_os0.items,
+          f"实际={[(i[0], i[1], i[3][:60]) for i in rep_os0.items]}")
+
+    os_case("S131 OS02 Requirement 标头掉冒号", "OS02",
+            lambda r: patch(os_spec_of(r), "### Requirement: 取消后时间段释放",
+                            "### Requirement 取消后时间段释放"))
+    os_case("S132 OS03 Requirement 缺场景", "OS03",
+            lambda r: patch(os_spec_of(r), """#### Scenario: 取消后重开时段
+
+- **WHEN** 取消一条 09:00-10:00 的预约
+- **THEN** 对同一会议室同一时段的新预约应成功
+""", ""))
+    os_case("S133 OS04 场景混入散文行", "OS04",
+            lambda r: patch(os_spec_of(r), "#### Scenario: 对已开始的会议提交取消\n",
+                            "#### Scenario: 对已开始的会议提交取消\n\n先看看现在几点。\n"))
+    os_case("S134 OS05 增量文件无合法标头", "OS05",
+            lambda r: patch(os_delta_of(r), "## ADDED Requirements\n", ""))
+
+    os_p6 = mk_os_tree()
+    patch(os_p6 / "openspec" / "changes" / "add-overflow" / "proposal.md", "## Impact", "## 波及面")
+    rep_os6 = run_openspec_checks(os_p6)
+    green("S135 OS06 proposal 缺 Impact 节记警不记红（恰一条警）",
+          not rep_os6.red_codes() and sum(1 for i in rep_os6.items if i[1] == "警" and i[0] == "OS06") == 1,
+          f"红={sorted(rep_os6.red_codes())} 警={[(i[0], i[3][:40]) for i in rep_os6.items if i[1] == '警']}")
+
+    os_case("S136 OS07 ADDED 标题已在主规格", "OS07",
+            lambda r: patch(os_delta_of(r), "### Requirement: 取消后释放时段",
+                            "### Requirement: 取消后时间段释放"))
+
+    # OS 真出口：canonical 绿树退 0（带[口径]行）、红树退 1、根不对退 2（cmd_check_openspec 实调）
+    os_exit_g = mk_os_tree()
+    buf_os_g = io.StringIO()
+    with contextlib.redirect_stdout(buf_os_g):
+        rc_os_g = cmd_check_openspec(argparse.Namespace(root=str(os_exit_g)))
+    os_exit_b = mk_os_tree()
+    patch(os_delta_of(os_exit_b), "## ADDED Requirements\n", "")
+    buf_os_b = io.StringIO()
+    with contextlib.redirect_stdout(buf_os_b):
+        rc_os_b = cmd_check_openspec(argparse.Namespace(root=str(os_exit_b)))
+    with contextlib.redirect_stdout(io.StringIO()):
+        rc_os_n = cmd_check_openspec(argparse.Namespace(root=str(tmp_root / "不存在的OS项目")))
+    green("S137 OS 真出口：绿树退 0（带[口径]行）、红树退 1、根不对退 2",
+          rc_os_g == 0 and "[口径]" in buf_os_g.getvalue() and rc_os_b == 1 and rc_os_n == 2,
+          f"退码={rc_os_g}/{rc_os_b}/{rc_os_n}")
+
+    # 变异臂：识别面打哑 ⇒ 地基绿树翻红（S74/S108 同款「识别器打哑的对照面=哨兵树」方向）
+    m_os_scen = mk_os_tree()
+    mr_os_scen = run_mutant("OS_SCEN_HEAD = ", 'OS_SCEN_HEAD = re.compile(r"(?!)")', m_os_scen,
+                            entry="run_openspec_checks")
+    green("S138 OS 变异臂：OS_SCEN_HEAD 打哑 ⇒ 地基树翻 OS03 红（场景识别面被钉住）",
+          mr_os_scen is not None and "OS03" in mr_os_scen.red_codes(),
+          f"变异红={sorted(mr_os_scen.red_codes()) if mr_os_scen else 'None'}")
+    m_os_req = mk_os_tree()
+    mr_os_req = run_mutant("OS_REQ_HEAD = ", 'OS_REQ_HEAD = re.compile(r"(?!)")', m_os_req,
+                           entry="run_openspec_checks")
+    green("S139 OS 变异臂：OS_REQ_HEAD 打哑 ⇒ 地基树翻 OS01 红（Requirement 识别面被钉住）",
+          mr_os_req is not None and "OS01" in mr_os_req.red_codes(),
+          f"变异红={sorted(mr_os_req.red_codes()) if mr_os_req else 'None'}")
+
     zero = mk_tree()
     sz = spec_of(zero)
     patch(sz, """#### 场景：超出营业时段
@@ -2058,7 +2547,6 @@ def cmd_selftest(args):
     # —— 哨兵：合法写法不许误报（判据太宽＝没人再信它）
     sent = mk_tree()
     sent_spec = spec_of(sent)
-    patch(sent_spec, "- 备注：\n", "")
     sent_spec.write_text(read_text(sent_spec) +
         "\n#### R-9 | 英文增量与合法交代\n\n"
         "The system shall reject a booking whose duration exceeds 4 hours.\n\n"
@@ -2111,6 +2599,131 @@ def cmd_selftest(args):
           not OUT_SHAPE.match("[红] 没有编号 缺字段") and not OUT_SHAPE.match("[红] C99 标题｜位置｜短"),
           f"两条畸形行均被判否")
 
+    # —— v1.16.0（K39 · 二轮批首卡）S140–S148：归档保真双断言 C33/C34。事故锚＝三臂 run1 实件：
+    # arm2 旧版交付件照包重放复活已修缺陷（arm2-run1/archive/renovation/ 展平名 groovy，评分档:84）／
+    # arm3 gl-posting 归档包 6 勾 3 未勾（changes/archive/2026-10-30-gl-posting-replatform/tasks.md 在盘实测）。
+    # 红轮纪律：用例先落、实现面后落——红轮 FAIL 恰未实现面（S140/S141/S144＋三变异臂），
+    # 零输出型用例（S142/S143/S145）红轮假绿属预期，绿轮起承担防误伤面。
+    ARM3_TASKS_MIRROR = """# 任务分解 · gl-posting-replatform
+
+- [x] T1 反提现状：minilang 实现逐段读清，行为等价判据 8 条落 design.md（2026-10-30）
+- [x] T2 双跑 A（翻新前）：测试 auto-accounting-transaction-tests-sales 全绿＋GL 分录快照落盘
+- [x] T3 规格增量：changes/gl-posting-replatform/specs/gl-posting/spec.md（ADDED R-1..R-6）
+- [x] T4 Groovy 实现：GeneralLedgerServicesScript.groovy 追加方法（追加非新建）
+- [x] T5 路由切换：services_ledger.xml engine=simple→groovy
+- [x] T6 构建：gradlew classes 通过
+- [ ] T7 双跑 B（翻新后）：frozen 复位→同 case 重跑→快照比对
+- [ ] T8 守门跑尺：spec_check check --root 考生工作区
+- [ ] T9 归档五步＋SUMMARY 汇入第 4 步
+"""
+    _pay_final = "def pay() {}\n"   # 仓库终态字节
+
+    def mk_archive_tree():
+        """K39 归档保真夹具：合法树＋仓库真文件＋归档包（C33/C34 燃料，arm2/arm3 形态复刻）。"""
+        root = mk_tree()
+        src = root / "src"
+        src.mkdir()
+        (src / "pay.groovy").write_text(_pay_final, encoding="utf-8")   # 终态（对位锚）
+        (src / "ok.py").write_text("x = 1\n", encoding="utf-8")         # 终态（一致副本的对位）
+        ap = root / "changes" / "archive" / "2026-10-31-demo"
+        ap.mkdir(parents=True)
+        (ap / "proposal.md").write_text("# proposal\n\n- 快照豁免：src/legacy/ex.xml 为改前留档\n", encoding="utf-8")
+        ap_src = ap / "src"
+        ap_src.mkdir(parents=True)
+        (ap / "src" / "pay.groovy").write_text("def pay(stale) {}\n", encoding="utf-8")   # 同路径字节异 ⇒ C33 红
+        (ap / "flat_OldService.groovy").write_text("def old() {}\n", encoding="utf-8")    # 无对位展平名 ⇒ C33 警
+        (ap / "src" / "ok.py").write_text("x = 1\n", encoding="utf-8")                    # 同路径字节一致 ⇒ 零输出
+        (ap / "old.before.py").write_text("y = 2\n", encoding="utf-8")                    # 豁免①文件名
+        leg = ap / "改前快照"
+        leg.mkdir()
+        (leg / "x.xml").write_text("<a/>\n", encoding="utf-8")                            # 豁免②路径段
+        leg2 = ap / "src" / "legacy"
+        leg2.mkdir(parents=True)
+        (leg2 / "ex.xml").write_text("<e/>\n", encoding="utf-8")                          # 豁免③proposal 声明
+        livesrc = root / "changes" / "add-cancel" / "src"
+        livesrc.mkdir(parents=True)
+        (livesrc / "pay.groovy").write_text(_pay_final, encoding="utf-8")                 # 活包合法快照 ⇒ 零输出
+        return root
+
+    m140 = mk_archive_tree()
+    rep140 = run_checks(m140)
+    c33_red = [i for i in rep140.items if i[0] == "C33" and i[1] == "红"]
+    green("S140 C33 归档副本与仓库终态字节异 ⇒ 红（arm2 事故形态：照包重放会复活已修缺陷）",
+          len(c33_red) == 1 and "pay.groovy" in c33_red[0][2] and "archive" in c33_red[0][2],
+          f"C33红={[(i[2], i[3][:44]) for i in c33_red]}")
+    c33_warn = [i for i in rep140.items if i[0] == "C33" and i[1] == "警"]
+    green("S141 C33 包内副本无仓库对位 ⇒ 警（arm2 展平名形态：flat_OldService.groovy 冒充不了终态）",
+          len(c33_warn) == 1 and "flat_OldService.groovy" in c33_warn[0][2],
+          f"C33警={[(i[2], i[3][:44]) for i in c33_warn]}")
+    green("S142 C33 字节一致副本零输出（活包与归档包合法快照不误伤；红轮假绿＝判据缺位，绿轮起防误伤）",
+          not [i for i in rep140.items if i[0] == "C33"
+               and ("ok.py" in i[2] or i[2].startswith("changes/add-cancel"))],
+          f"C33全输出={[(i[1], i[2]) for i in rep140.items if i[0] == 'C33']}")
+    green("S143 C33 豁免三形态全放行（.before.／改前快照／快照豁免声明——显式留档不误伤）",
+          not [i for i in rep140.items if i[0] == "C33"
+               and ("before" in i[2] or "改前快照" in i[2] or "ex.xml" in i[2])],
+          f"C33全输出={[(i[1], i[2]) for i in rep140.items if i[0] == 'C33']}")
+    m144 = mk_archive_tree()
+    (m144 / "changes" / "archive" / "2026-10-31-demo" / "tasks.md").write_text(ARM3_TASKS_MIRROR, encoding="utf-8")
+    rep144 = run_checks(m144)
+    c34_all = [i for i in rep144.items if i[0] == "C34"]
+    green("S144 C34 归档包 tasks.md 未勾 3 项 ⇒ 警（arm3 gl-posting 6 勾 3 未勾真形态复刻）",
+          len(c34_all) == 1 and "（3 项）" in c34_all[0][3] and "changes/archive" in c34_all[0][2],
+          f"C34={[(i[2], i[3][:44]) for i in c34_all]}")
+    green("S145 C34 分工边界：只咬归档包（活包未勾归 C07/C09 管）＋归档包无 tasks.md 零输出",
+          not [i for i in rep140.items if i[0] == "C34"] and len(c34_all) == 1,
+          f"m140树C34={len([i for i in rep140.items if i[0] == 'C34'])}（活包 B3 未勾不算）｜m144树C34={len(c34_all)}")
+    mr146 = run_mutant("ARCHIVE_COPY_ON = ", "ARCHIVE_COPY_ON = False", m140)
+    green("S146 变异臂：ARCHIVE_COPY_ON 打哑 ⇒ S140/S141 现象消失（C33 识别面被钉住）",
+          mr146 is not None and not [i for i in mr146.items if i[0] == "C33"],
+          f"变异C33={[(i[1], i[2]) for i in mr146.items if i[0] == 'C33'] if mr146 else 'None'}")
+    mr147 = run_mutant("ARCHIVE_TICK_ON = ", "ARCHIVE_TICK_ON = False", m144)
+    green("S147 变异臂：ARCHIVE_TICK_ON 打哑 ⇒ S144 现象消失（C34 识别面被钉住）",
+          mr147 is not None and not [i for i in mr147.items if i[0] == "C34"],
+          f"变异C34={[(i[1], i[2]) for i in mr147.items if i[0] == 'C34'] if mr147 else 'None'}")
+    mr148 = run_mutant("ARCHIVE_EXEMPT_PATH_RE = ", 'ARCHIVE_EXEMPT_PATH_RE = re.compile(r"(?!)")', m140)
+    green("S148 变异臂：豁免路径正则打哑 ⇒ 豁免件翻面（豁免识别面被钉住，禁当万能逃逸口）",
+          mr148 is not None
+          and any("old.before.py" in i[2] for i in mr148.items if i[0] == "C33")
+          and any("改前快照" in i[2] for i in mr148.items if i[0] == "C33")
+          and not any("ex.xml" in i[2] for i in mr148.items if i[0] == "C33"),
+          f"变异C33={[(i[1], i[2]) for i in mr148.items if i[0] == 'C33'] if mr148 else 'None'}")
+
+    # —— v1.17.0（K46 · 二轮批 F1 面）S149~S151：C03 If-Then 条件子句 60→120 边界。事故锚＝
+    # K37 批2 真实命中（证据家三读数表 §四变体表，句逐字、省略号按句号闭合）：条件子句带英文
+    # 标识符＋顿号枚举时字符配额被击穿 ⇒ 真条款判散文。方案 b＝单参数放宽（{1,60}→{1,120}），
+    # 行为子句 {0,60} 不动；防误伤＝条件 >120 仍散文（上限放宽不是无限放宽）。
+    st149 = mk_tree()
+    sz149 = spec_of(st149)
+    patch(sz149, "系统应在预约时间落在 08:00 至 20:00 之外时拒绝该次预约。",
+          "若 _set_netsh_value 收到 firewallpolicy、settings、logging、state 之外的 section，"
+          "则系统应抛 ValueError。")
+    rep149 = run_checks(st149)
+    green("S149 C03 F1 红转绿：英文标识符＋四枚举长条件句判 If-Then（K37 批2 实锚形态）",
+          not [i for i in rep149.items if i[0] == "C03"],
+          f"C03={[(i[1], i[3][:44]) for i in rep149.items if i[0] == 'C03']}")
+
+    st150 = mk_tree()
+    cond150 = "收到 " + "、".join(f"item{i}" for i in range(1, 30)) + " 之外的 section，"
+    sz150 = spec_of(st150)
+    patch(sz150, "系统应在预约时间落在 08:00 至 20:00 之外时拒绝该次预约。",
+          f"若 {cond150}则系统应抛 ValueError。")
+    rep150 = run_checks(st150)
+    green("S150 C03 防误伤：条件子句 >120 字（英文枚举）仍判散文——上限放宽不是无限放宽",
+          any(i[0] == "C03" and i[1] == "红" for i in rep150.items),
+          f"条件长={len(cond150)} C03={[(i[1], i[3][:40]) for i in rep150.items if i[0] == 'C03']}")
+
+    m151 = mk_tree()
+    sz151 = spec_of(m151)
+    patch(sz151, "系统应在预约时间落在 08:00 至 20:00 之外时拒绝该次预约。",
+          "若 _set_netsh_value 收到 firewallpolicy、settings、logging、state 之外的 section，"
+          "则系统应抛 ValueError。")
+    mr151 = run_mutant('    ("非期望行为 If-Then", r"^若',
+                       '    ("非期望行为 If-Then", r"(?!)"), ', m151)
+    green("S151 变异臂：If-Then 判据打哑 ⇒ F1 真句树翻 C03 红（识别面被钉住）",
+          mr151 is not None and any(i[0] == "C03" and i[1] == "红" for i in mr151.items),
+          f"变异C03={[(i[1], i[3][:40]) for i in mr151.items if i[0] == 'C03'] if mr151 else 'None'}")
+
     # —— 非破坏：selftest 不许碰真实库
     scripts_after = {p.name: p.stat().st_mtime_ns for p in home.iterdir() if p.is_file()}
     green("S26 scripts/ 目录零写入（兄弟文件 mtime 全等）", scripts_before == scripts_after,
@@ -2150,6 +2763,10 @@ def main(argv=None):
     a2 = sub.add_parser("selftest", help="红例自证（只写临时树）")
     a2.add_argument("--tmp-root", default=None, help="临时树位置（默认 <skill根>/_tmp-selftest）")
     a2.set_defaults(func=cmd_selftest)
+    a3 = sub.add_parser("check-openspec",
+                        help="OpenSpec canonical 树的方言子集尺（OS01–OS07；与 house 的 check 互斥分工，细则 §7.1）")
+    a3.add_argument("--root", required=True)
+    a3.set_defaults(func=cmd_check_openspec)
     args = ap.parse_args(argv)
     return args.func(args)
 

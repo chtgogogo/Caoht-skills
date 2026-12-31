@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""活路径活性检查（check_dead_paths）——「打不开的路径一律不留字符串」的机检。
+r"""活路径活性检查（check_dead_paths）——「打不开的路径一律不留字符串」的机检。
 
     py scripts/check_dead_paths.py check --root <项目根或手册目录> [--json <落盘>]
     py scripts/check_dead_paths.py selftest [--tmp-root <目录>]
@@ -18,7 +18,7 @@
 判据四件（selftest 逐条钉死）：
   D1 死路径（盘符或 UNC，`Path.exists()` 为 False）⇒ **红**，非历史区一律不许留；
   D2 **删除线包着的路径照样算死**（`~~X~~`、`<del>X</del>`、`（作废）X` 都是同一个雷）——不留豁免；
-  D3 脱敏省略写法（`E:\Acht…pem\`、`<你的体系根目录>\...`）不是可用指针、也不是死链 ⇒ 跳过（否则真红被假红淹没）；
+  D3 脱敏省略写法（`E:\sample…pem\`、`E:\example\...`）不是可用指针、也不是死链 ⇒ 跳过（否则真红被假红淹没）；
   D4 历史区死路径点名计数，退出码不受它影响（证词不追改）。
 
 退出码：0 无死路径｜1 有死路径｜2 路径/用法不对。
@@ -94,9 +94,10 @@ def scan(root: Path):
             continue
         for i, line in enumerate(text.splitlines(), 1):
             for m in PATH_RX.finditer(line):
-                raw = m.group(0).rstrip(".,;:)")
-                if "…" in raw or "..." in raw:      # D3
+                raw = m.group(0)
+                if "…" in raw or "..." in raw:      # D3: preserve ellipsis until tested
                     continue
+                raw = raw.rstrip(".,;:)")
                 item = {"file": rel, "line": i, "path": raw}
                 if Path(raw).exists():
                     item["struck"] = bool(DEL_MARK.search(line))   # 活路径被划掉＝可疑，单列
@@ -169,7 +170,7 @@ def cmd_selftest(args):
         f"活：`{alive_file}`\n"
         "死：`C:\\不存在的目录\\a.md`\n"
         "删线：~~`D:\\已删除\\旧说明.docx`~~（作废）\n"
-        "脱敏：`E:\\Acht…pem\\` 与 `E:\\Agent\\...`\n"
+        "脱敏：`E:\\sample…pem\\` 与 `E:\\example\\...`\n"
         "URL：`http://127.0.0.1:8000/health`\n"
         "相对：`docs/pipeline/README.md`\n"
         "已作废：旧值甲（这行现状不在前，形态错）\n"
@@ -186,7 +187,7 @@ def cmd_selftest(args):
     chk("S03 删除线包着的死路径**照样**判红（不留豁免——这正是雷区）",
         any("已删除" in p for p in dead_paths), f"死={dead_paths}")
     chk("S04 脱敏省略写法不当死链（D3）",
-        not any("Acht" in p or "Agent" in p for p in dead_paths), f"死={dead_paths}")
+        not any("sample" in p or "example" in p for p in dead_paths), f"死={dead_paths}")
     chk("S05 URL 里的 p: 不被当盘符（D4 前置）",
         not any("127.0.0.1" in p for p in dead_paths), f"死={dead_paths}")
     chk("S06 活路径计入 alive", any("真的存在" in a["path"] for a in alive), f"活={[a['path'] for a in alive]}")

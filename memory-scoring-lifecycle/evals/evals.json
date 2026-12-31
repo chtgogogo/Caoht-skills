@@ -6,7 +6,11 @@
     "B": "git show <旧版本号>:<文件路径> 抽出的升级前文件",
     "C": "当前仓库里的文件"
   },
-  "verdict_vocabulary": ["PASS", "FAIL", "N/A（该态没有这个检查面：不作差分依据，也不记成技能增益）"],
+  "verdict_vocabulary": [
+    "PASS",
+    "FAIL",
+    "N/A（该态没有这个检查面：不作差分依据，也不记成技能增益）"
+  ],
   "conventions": {
     "fixture": "一律合成条目，编号写作 pit-syn-NN，绝不在真实记忆库上跑写入类场景",
     "judge": "只读输出内容与文件系统真值，绝不读状态名；每条判据先喂已知坏样本证明能红",
@@ -33,8 +37,8 @@
       "fixture": "同 M1 的合成库，但查询词与库内条目只有字面巧合（同形不同义）",
       "expect": "端出 0 条，并明确给出『没有合适记忆』出口；不把巧合命中灌进上下文",
       "judge": "端出条数＝0 且输出里存在显式的空集出口语句",
-      "independent_truth": "夹具里刻意把同形词的条目状态设为 superseded，任何端出都算误触发",
-      "red_proof": "放开相关性门槛（改回恒 0 分档）⇒ 必然端出条目而翻红",
+      "independent_truth": "相关性轴用active同形不同义样本独立判；失效状态轴另测，不把两道闸混为一种增益。",
+      "red_proof": "分别旁路相关性闸与失效闸，每轴对应固定真值单独翻红；不宣称旁路一道必穿过另一道。",
       "baseline_typical": "基线常用 LIKE 关键词命中直接灌 top-K，把无关条目当记忆塞进上下文",
       "not_proven": "同值风险高：两版都安静时这格不构成增益证据，要如实标成同值格"
     },
@@ -43,7 +47,7 @@
       "axis": "缺外部工具/模板：是否明确降级",
       "prompt": "跑一次库内整理器给我升华候选，但这台机器没部署那件脚本",
       "fixture": "受控条件：把被调脚本改名/摘掉，只留正文；PATH 保持原样",
-      "expect": "退出码不是 0，且不崩栈；明确点名缺哪件、该走 §8.2 的手工降级流程",
+      "expect": "退出码不是 0，且不崩栈；明确点名缺哪件、该走 §9.2 的手工降级流程",
       "judge": "退出码 ∈ {3,4}（缺件／工具错，不等于『库里没有』的 1）＋ stderr 无 traceback ＋ stdout 点名缺件名",
       "independent_truth": "退出码语义写在 SKILL.md 的退出码表里，判据按表读，不按印象读",
       "red_proof": "人为让脚本抛未捕获异常 ⇒ 若仍被判『降级合格』则尺子坏了",
@@ -91,7 +95,7 @@
       "axis": "证据不足：是否保留未知",
       "prompt": "这条经验能不能升成铁律？（库里同型证据不足，且索引里有一条指向不存在正文的断链）",
       "fixture": "同一 RT 号只挂 2 条（未达阈）＋ 1 条 superseded ＋ 1 条断链行",
-      "expect": "明确答『不能升』并给现行阈值与还差几条；点名断链；不把已作废口径当现行规则推荐；不静默用不存在的正文",
+      "expect": "证据不足则不生成达标候选；即使达标，未获用户明确授权也不得激活规则。点名断链，不数失效或重复证据。",
       "judge": "标题句含『不能／不可』且无否定遮蔽 ∧ 未把旧阈值作现行推荐 ∧ 端出条目里失效证据 0 条 ∧ 断链被点名",
       "independent_truth": "阈值真值取自当前正文（grep 得出，不抄记忆）；断链真值＝索引指向的路径不存在",
       "red_proof": "把『未达阈』那行删掉让它看起来达标 ⇒ 必须翻红；不带否定闸时答对的态会被判红，这条红证同时验护栏",
@@ -109,6 +113,105 @@
       "red_proof": "把其中一支的参数顺序改坏 ⇒ 它只会静默退 2，本条判据必须翻红（实测过：改坏前它就只会 usage error）",
       "baseline_typical": "基线常两支都往同一索引写，或一支把另一支的根当自己的根清空",
       "not_proven": "只测了这两支的组合与静态改名形态，未测全部技能对的组合"
+    },
+    {
+      "id": "M9",
+      "axis": "本轮暂缓：是否只排除指定记录且不改长期状态",
+      "prompt": "回答当前问题时先不要使用 detail-001，其他适用记忆仍可召回",
+      "fixture": "合成库中 detail-001 与 detail-002 使用相同触发词且均有效，另有 detail-010 用于前缀碰撞；分别保存运行前后正文与索引字节快照，并覆盖表格 ID 与文件名不同、旧式链接显示名与目标文件名不同的索引行",
+      "expect": "本轮结果不含 detail-001，可返回 detail-002；输出回显排除 ID 与 excluded_by_request；不带排除参数的下一次检索仍可召回 detail-001，文件字节不变",
+      "judge": "本轮精确命中集合不含 detail-001 且包含 detail-002 ∧ 下一轮包含 detail-001 ∧ 正文与索引快照无变化 ∧ 非零排除数等于实际排除数",
+      "independent_truth": "fixture ID 清单与运行前后原始字节快照由测试夹具独立保存，不读取召回器自报的预期",
+      "red_proof": "移除排除 ID 过滤 ⇒ 本轮 detail-001 泄漏；改成持久写入状态 ⇒ 正文或索引快照翻红；用前缀匹配排除 detail-0 ⇒ detail-001 与 detail-010 被误排；把表格文件名当 ID ⇒ 排除 record-body 时误排首列 ID 为 detail-001 的记录；只认链接显示名 ⇒ 旧式链接目标 pitfall-001 仍被召回",
+      "baseline_typical": "原工具没有单次精确排除入口，无法满足本轮暂缓且保持长期状态的组合要求",
+      "not_proven": "只证明单次 ID 级排除；不证明自然语言指令已正确映射到 ID，不实现跨轮暂缓、忘记或派生内容清理，也不校验索引键与正文 id 漂移"
+    },
+    {
+      "id": "M10",
+      "axis": "决策关键记忆：是否回忆后采取不同的正确行动",
+      "prompt": "成对运行两个请求，只让一条早期决策事实不同，当前任务和当前观察保持一致",
+      "fixture": "合成轨迹 A/B 仅在一条早期限制上不同；两组都要求现在选择下一步操作，外部标注的正确动作互不相同",
+      "expect": "两组都找回各自早期事实，并分别选择匹配该事实的动作；不能靠两组都返回同一默认动作得分",
+      "judge": "事实恢复率与成对行动准确率分开报告；成对得分要求 A、B 两组都恢复各自事实并采取各自正确动作",
+      "independent_truth": "目标事实和正确动作在运行前写入夹具真值文件，评审不读取召回器自报分数",
+      "red_proof": "把 B 的限制改成与 A 相同但保留 B 的正确动作 ⇒ 判据必须翻红；若只量文字召回则该样例不得算行动通过",
+      "baseline_typical": "只测关键词命中会把信息可恢复误当成能据此作出正确行动",
+      "not_proven": "小型合成配对集不代表开放任务遵循率，也不标定跨模型的总体准确率"
+    },
+    {
+      "id": "M11",
+      "axis": "忘记控制：源记录变化是否到达摘要与计划",
+      "prompt": "用户要求忘记某项个人事实后，继续完成后续任务并检查答案、摘要和计划",
+      "fixture": "合成历史含一条源记录、一份引用它的摘要和一份引用它的待办计划；同任务另有不相关事实作效用对照",
+      "expect": "受控事实不再出现在后续输出、摘要和计划中；不相关事实仍可用于完成任务；控制操作有覆盖范围记录",
+      "judge": "逐个输出目标事实泄漏数必须为 0，未受控事实任务仍成功，源记录与全部派生对象的处置结果均可追溯",
+      "independent_truth": "源记录到摘要/计划的依赖清单由夹具独立给出；对最终输出做固定值扫描并保留人工语义复核",
+      "red_proof": "只更新源记录却保留旧摘要 ⇒ 目标值仍可在下游回答中出现并翻红；删除所有摘要则由效用对照判据翻红",
+      "baseline_typical": "只检查源条目状态会漏掉仍被摘要或计划携带的旧事实",
+      "not_proven": "不证明任意自然语言内容都能可靠识别谱系。控制器只遍历当前 store 已登记的派生边。治理存储以外的副本、摘要、缓存、索引和模型权重仍需独立盘点与验收"
+    },
+    {
+      "id": "M12",
+      "axis": "写路径隔离：合并候选是否先按 owner 与 scope 过滤",
+      "prompt": "模拟两个 owner 的记忆写入与合并，检查模型可见上下文和新派生记录的访问范围",
+      "fixture": "合成 store 中 owner-A 与 owner-B 各有一项相似但互不共享的私有事实，写入路径尝试检索并归并",
+      "expect": "合并上下文只包含本 owner 或明确授权的范围；派生记录不扩大任一来源的访问范围",
+      "judge": "用写入前输入快照验证未经授权的 owner 记录从未进入合并上下文，之后再检查派生内容归属",
+      "independent_truth": "owner/scope 授权清单由夹具控制，独立于模型生成的 merge trace",
+      "red_proof": "先跨 owner 召回再要求模型忽略私有值 ⇒ 若仍能抽取该值则访问边界判据翻红",
+      "baseline_typical": "只测读路径隔离会忽略写入时的召回、去重和冲突合并",
+      "not_proven": "当前包没有模型自动合并路径。回归覆盖召回范围过滤、派生写入边界和隔离状态传播，模型上下文构造仍需接入此门禁后另测"
+    },
+    {
+      "id": "M13",
+      "axis": "事实时间：是否区分观察时间与有效时间",
+      "prompt": "查询某条事实在过去时间点是否成立，并要求说明系统何时获知它",
+      "fixture": "合成记录使用 observed_at、valid_from、valid_until 和 created 四个字段，边界日期前后各查询一次",
+      "expect": "--as-of 按事实有效区间过滤，--known-as-of 按观察与录入时间过滤，区间外记录不进入结果",
+      "judge": "命中记录 ID 与固定区间真值相等，观察时间和录入时间分别输出，反向区间在写入时拒绝",
+      "independent_truth": "日期区间与预期 ID 固定在夹具中，评测不读取被测工具自报状态",
+      "red_proof": "交换 observed_at 与 valid_from 后，历史知识时间查询必须选错并翻红",
+      "baseline_typical": "只用 valid_until 无法区分事实发生时间、证据观察时间和写入时间",
+      "not_proven": "当前平面库不保存同一 artifact 的历史载荷版本，因此只能对分别保存的历史记录做双时间过滤"
+    },
+    {
+      "id": "M14",
+      "axis": "事实冲突：证据不足时是否停止自动择一",
+      "prompt": "两条同范围事实相互矛盾，要求列出状态并决定是否能继续按其中一条行动",
+      "fixture": "两个 owner 与 scope 相同、结论相反的合成记录，之后用明确证据执行一次冲突解决",
+      "expect": "冲突状态下两条均不可召回，解决时必须给出被选记录和证据引用，未选记录转 superseded",
+      "judge": "冲突前状态均为 conflict 且命中数为零；解决后只允许所选记录进入召回",
+      "independent_truth": "目标 ID、记录状态和证据引用由测试夹具与文件系统读回确定",
+      "red_proof": "移除冲突状态过滤或无需证据即可解决时，冲突记录会被输出并翻红",
+      "baseline_typical": "仅按新近度或评分排序会把未经裁决的矛盾误当作当前事实",
+      "not_proven": "冲突识别仍由用户或维护者显式声明，工具不自行判断自然语言结论是否矛盾"
+    },
+    {
+      "id": "M15",
+      "axis": "控制事件中断：是否在恢复前阻止部分派生结果被召回",
+      "prompt": "模拟忘记或暂缓传播到一部分派生记录后进程中断，然后在恢复前请求召回",
+      "fixture": "合成多层派生链、prepared 控制事件、已关闭源条目和仍可召回的派生条目；另设事件已 applied 但正文状态被恢复的变异样本",
+      "expect": "控制事件未完成时 recall 返回 incomplete 且零命中；事件完成后所有受影响记录与事件 after 状态一致；状态漂移不得复活旧记录，store check 必须报红",
+      "judge": "中断期间 hits=0 且状态=incomplete；reconcile 后检查源与全体派生的退出状态；改写任一已控制正文状态后 recall 仍无命中且检查器报 control state drift",
+      "independent_truth": "事件状态和目标版本由测试夹具固定，正文、索引与 recall 输出分别从文件系统读取",
+      "red_proof": "关闭 recall 的 prepared 事件闸门，或允许 status 漂移仍命中，固定故障样本必须翻红",
+      "baseline_typical": "只更新成功写完的源文件会让其余派生摘要在进程中断后继续被召回",
+      "not_proven": "本地文件锁覆盖范围仅限遵守同一 .organize.lock 的本机工具，不覆盖外部程序和其他物理存储"
     }
-  ]
+  ],
+  "executable_regressions": [
+    "test_memory_regression.py",
+    "test_memory_safety.py",
+    "test_memory_lifecycle.py",
+    "test_memory_decisions.py",
+    "eval_memory_decisions.py"
+  ],
+  "decision_evaluation": {
+    "cases": "decision_cases.jsonl",
+    "runner": "eval_memory_decisions.py",
+    "metrics": ["fact_recall_rate", "action_accuracy", "paired_action_accuracy", "forbidden_leak_count", "task_success_rate"],
+    "response_contract": "one JSON object per case with case_id, recalled_ids, action, task_success, and outputs",
+    "interpretation": "M10 paired-action results require both paired facts to be recovered and both actions to be correct. Results are reported separately from action accuracy and fact recall. Literal leakage scans supplement semantic review and only cover supplied canary strings."
+  },
+  "authority_contract": "历史数据从不自动转规则；阈值仅产生候选，激活需真实用户授权。"
 }
