@@ -71,7 +71,7 @@ flowchart TD
 
 | 依据 | 具体取舍 |
 | --- | --- |
-| [Agent Skills 规范](https://agentskills.io/specification) · [技能评估指南](https://agentskills.io/skill-creation/evaluating-skills) | 用标准调用名做发现，正文只指向本次需要的资料。脚本能运行、技能选得对、任务有效果分开验证。 |
+| [Agent Skills 规范](https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx) · [技能评估指南](https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/skill-creation/evaluating-skills.mdx) | 用标准调用名做发现，正文只指向本次需要的资料。脚本能运行、技能选得对、任务有效果分开验证。 |
 | [OpenAI 的工程实践](https://openai.com/index/harness-engineering/) · [技能作者指南](https://github.com/openai/skills/blob/main/skills/.system/skill-creator/SKILL.md) | 让入口承担导航，把反复可判定的问题交给可执行检查。 |
 | [Anthropic 的上下文工程](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents) · [Agent 评估方法](https://www.anthropic.com/research/demystifying-evals-for-ai-agents) | 接手时先找已核实的进度。评估既复查最终状态，也查看是否发生了多次写入。 |
 | [SkillsBench](https://arxiv.org/abs/2602.12670) · [What Makes an Agent Skill Effective?](https://arxiv.org/abs/2612.12725) | 保留能帮助定位、决策与执行的细节。优先测试“给了技能才可能改变答案”的场景，同时保留无需技能的反例。 |

@@ -9,7 +9,7 @@
 ## 技能与目录
 
 - 使用小写英文、数字和单连字符命名目录，长度不超过 64 个字符。`name` 与目录同名。目录内保留一份 `SKILL.md`。
-- 按 [Agent Skills 规范](https://agentskills.io/specification) 填写 `name` 与 `description`。本项目把中文展示名和版本放在 `metadata` 下，值用字符串。
+- 按 [Agent Skills 规范](https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/docs/specification.mdx) 填写 `name` 与 `description`。本项目把中文展示名和版本放在 `metadata` 下，值用字符串。
 - 入口保留适用条件、关键判断、必要限制、完成标准和按需读取的文件位置。大段模式说明放入 `references/`。有确定性收益时再提供脚本。
 - 资源路径从技能目录出发。单独安装时所需的参考文件、测试输入和许可说明应随包提供。可选的本机覆盖层缺失时仍应有通用路径。
 
