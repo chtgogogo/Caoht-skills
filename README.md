@@ -2,7 +2,7 @@
 
 **18 支中文 Agent 技能，按任务单独选用。** 从评审一个计划，到验收一条用户路径，再到让多个 Agent 安全接力。每个目录都有独立的 `SKILL.md`，按需附带案例、脚本和回归测试。
 
-[全部技能](#skills-index) · [安装](#install) · [架构与研究依据](ARCHITECTURE.md) · [变更记录](CHANGELOG.md) · [参与贡献](CONTRIBUTING.md) · [检查结果](https://github.com/chtgogogo/Caoht-skills/actions/workflows/verify.yml)
+[下载整包](https://github.com/chtgogogo/Caoht-skills/releases/latest/download/CaoHT-Skills.zip) · [单支下载](https://github.com/chtgogogo/Caoht-skills/releases/latest) · [全部技能](#skills-index) · [安装](#install) · [架构与研究依据](ARCHITECTURE.md) · [变更记录](CHANGELOG.md) · [参与贡献](CONTRIBUTING.md) · [检查结果](https://github.com/chtgogogo/Caoht-skills/actions/workflows/verify.yml)
 
 ## 先试一笔账
 
@@ -37,9 +37,11 @@ python -B project-acceptance/evals/batch-import/replay.py
 <a id="install"></a>
 ## 安装一支技能
 
-1. 克隆仓库或下载源码，选一个目录，例如 [`project-acceptance/`](project-acceptance/)。
-2. 将整个目录复制到所用 Agent 支持的技能位置，保留目录名与内部结构。已有同名技能时先比较版本和本地修改。
+1. 从[最新发布](https://github.com/chtgogogo/Caoht-skills/releases/latest)选择单支 ZIP 或整包，解压到空目录。也可克隆仓库。首次试用可先[只下载项目验收](https://github.com/chtgogogo/Caoht-skills/releases/latest/download/project-acceptance.zip)。
+2. 将需要的完整目录复制到 Agent 支持的技能位置，例如 [`project-acceptance/`](project-acceptance/)。保留目录名与内部结构。已有同名技能时先比较版本和本地修改。
 3. 按宿主要求刷新或新建会话，确认技能可见。先用样例试一次，再接入实际项目。
+
+每期发布附 [SHA-256 校验值](https://github.com/chtgogogo/Caoht-skills/releases/latest/download/SHA256SUMS.txt)。Windows 可在 PowerShell 中运行 `Get-FileHash .\CaoHT-Skills.zip -Algorithm SHA256`，macOS 可用 `shasum -a 256 CaoHT-Skills.zip`，Linux 可用 `sha256sum CaoHT-Skills.zip`。请使用同一个发布版本的校验清单。
 
 例如，支持项目级 `.agents/skills/` 的宿主可以使用以下结构。其他宿主以各自的文档为准。
 
