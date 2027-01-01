@@ -14,6 +14,7 @@
 - 新增[日结单导入练习](project-acceptance/evals/batch-import/README.md)。用同批重试与跨批同号检验最终条数及金额。
 - 修复检查器把 `1.30.0` 的首段当作列表序号的问题。提供[解析回归](tests/test_library_check_versions.py)与[脚本回放](tests/run_examples.py)。
 - 公开包移除维护侧清单、历史施工材料和第三方独立技能副本。外部工具指向 [NVIDIA SkillSpector](https://github.com/NVIDIA/SkillSpector)。保留参考快照的[来源与许可](delivery-pipeline/references/第三方来源.md)。
+- 明确收录范围。技能目录只收维护者构思、与 AI 协作完善的作品。随包附带的第三方参考资料须获准再分发，并保留署名与许可。
 
 ### 兼容性
 

@@ -101,6 +101,8 @@ python -B tests/run_examples.py
 
 ## 许可与来源
 
-根目录 MIT 许可只覆盖本项目有权再许可的内容。交付流水线中的上游参考材料和许可信息列在 [第三方来源说明](delivery-pipeline/references/第三方来源.md)。外部技能审查器 [NVIDIA SkillSpector](https://github.com/NVIDIA/SkillSpector) 保留在上游仓库，本项目不再打包其技能副本。
+我只把自己构思、与 AI 协作完善的技能列入目录。需要独立的第三方技能时，请到原作者的仓库获取，例如 [NVIDIA SkillSpector](https://github.com/NVIDIA/SkillSpector)。
+
+交付流水线随包附有部分参考资料。原作者、使用范围和许可文本见[第三方来源说明](delivery-pipeline/references/第三方来源.md)。根目录的 [MIT 许可](LICENSE) 只覆盖本项目有权再许可的内容。
 
 贡献方式和文件规则见 [CONTRIBUTING.md](CONTRIBUTING.md)。

@@ -86,6 +86,32 @@ class PublicTree(unittest.TestCase):
         self.assertTrue(log.is_file())
         self.assertTrue(any(line.strip() and not line.startswith("#") for line in read(log).splitlines()))
 
+    def test_installable_entries_match_catalog_exactly(self):
+        """Reference material must not add a discoverable skill, even under references/."""
+        expected = {row["dir"] + "/SKILL.md" for row in self.rows}
+        actual = {p.relative_to(ROOT).as_posix() for p in ROOT.rglob("*")
+                  if p.name.casefold() == "skill.md" and p.is_file()
+                  and ".git" not in p.relative_to(ROOT).parts}
+        self.assertEqual(actual, expected)
+        self.assertNotIn("skill-inspector/SKILL.md", actual,
+                         "Link to NVIDIA SkillSpector upstream instead of bundling it.")
+
+    def test_pipeline_references_ship_with_credits_and_licenses(self):
+        """Check the notices that must also be available in a single-skill installation."""
+        refs = ROOT / "delivery-pipeline" / "references"
+        notices = read(refs / "第三方来源.md")
+        for repo, credit in (("obra/superpowers", "2025 Jesse Vincent"),
+                             ("mattpocock/skills", "2026 Matt Pocock"),
+                             ("vinvcn/mattpocock-skills-zh-CN", "2026 Matt Pocock")):
+            with self.subTest(source=repo):
+                self.assertIn(f"https://github.com/{repo}/tree/", notices)
+                section = notices.split(f"\n## {repo}\n", 1)[-1].split("\n## ", 1)[0]
+                self.assertIn(f"\n## {repo}\n", notices)
+                self.assertIn(f"Copyright (c) {credit}", section)
+                self.assertIn("Permission is hereby granted, free of charge", section)
+                self.assertIn("shall be included in all", section)
+                self.assertIn('THE SOFTWARE IS PROVIDED "AS IS"', section)
+
 
 if __name__ == "__main__":
     unittest.main()
