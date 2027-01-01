@@ -20,6 +20,18 @@
 
 更新时先备份自己的本机覆盖层，按目录替换所需技能。旧版文档中的强制流程和宿主专用路径以当前入口及所在项目要求为准。历史 Git 提交未改写。
 
+<a id="historical-notices"></a>
+## 早期版本中的第三方工具
+
+下面两项仅说明历史版本的来源。当前技能目录和安装包不含这些独立入口或旧工具。
+
+| 早期内容 | 来源与改动 | 许可 |
+| --- | --- | --- |
+| 2026 年 10 月的 `skill-inspector` | [NVIDIA SkillSpector](https://github.com/NVIDIA/SkillSpector/blob/cfd4e64abe00fabbee84a7508787df5e95e7dad7/skills/skill-inspector/SKILL.md) 的官方技能。旧版添加了版本号和中文展示名，保留了原正文。2027 年 1 月移出目录。 | [Apache-2.0 · NVIDIA](licenses/NVIDIA-SkillSpector.txt) |
+| 2026 年 7 月 `engramory-discipline` 中的 `engramory_check.py` 和 `engramory_doctor.py` | 两个检查脚本沿用并修改了 [Engramory 的工具](https://github.com/tinqiao-oss/engramory/tree/99823eb1dece18ddd608088c2e7494812321d0cb/tools)。链接指向核对所用的上游版本。旧目录已于 2026 年 9 月移除。 | [MIT · Beijing Tinqiao Technology Co., Ltd.](licenses/Tinqiao-Engramory.txt) |
+
+现行[记忆纪律](docs/A-Cao-记忆纪律-跨会话存整召评分衰减升华.md)和[资深工程师五模板](docs/A-Cao-资深工程师五模板-构建审查根因架构计划.md)的指南说明了各自的设计来源。当前交付流水线内的参考附件另见[随包署名与许可](delivery-pipeline/references/第三方来源.md)。
+
 ## 早期里程碑
 
 - **2026-10-29**　引入独立的 EverSpec 规格维护技能。

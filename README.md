@@ -105,4 +105,6 @@ python -B tests/run_examples.py
 
 交付流水线随包附有部分参考资料。原作者、使用范围和许可文本见[第三方来源说明](delivery-pipeline/references/第三方来源.md)。根目录的 [MIT 许可](LICENSE) 只覆盖本项目有权再许可的内容。
 
+[早期工具的来源与许可](CHANGELOG.md#historical-notices)随仓库保留，供查阅旧版本时核对。
+
 贡献方式和文件规则见 [CONTRIBUTING.md](CONTRIBUTING.md)。
